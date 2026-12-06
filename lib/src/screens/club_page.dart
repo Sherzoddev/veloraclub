@@ -986,16 +986,23 @@ class _ResourceCard extends StatelessWidget {
   }
 
   Future<void> _finish(BuildContext context) async {
+    // The card is rebuilt (or gone) as soon as the hall learns the table is
+    // free, which often happens before the server's answer comes back: its
+    // context is then unmounted and the payment window never opened — the
+    // check stayed unpaid and out of the report. The window opens from the
+    // navigator, which stays.
+    final host = Navigator.of(context).context;
+    final sessionId = '${session!['id']}';
+    final orderId = session!['order_id'];
     try {
-      await controller.repository.finishSession('${session!['id']}');
-      final orderId = session!['order_id'];
+      await controller.repository.finishSession(sessionId);
       controller.refresh();
-      if (context.mounted && orderId != null) {
+      if (host.mounted && orderId != null) {
         await showSessionPaymentDialog(
-          context,
+          host,
           controller: controller,
           orderId: '$orderId',
-          sessionId: '${session!['id']}',
+          sessionId: sessionId,
           resourceName: '${resource['name']}',
           pricePerHour: _pricePerHour,
           familyLabel: _familyLabel,
@@ -1003,7 +1010,7 @@ class _ResourceCard extends StatelessWidget {
         controller.refresh();
       }
     } catch (e) {
-      if (context.mounted) showError(context, e);
+      if (host.mounted) showError(host, e);
     }
   }
 
@@ -1272,6 +1279,9 @@ class _ResourceCard extends StatelessWidget {
   }
 
   Future<void> _sessionDialog(BuildContext context) async {
+    // Taken now, while the card surely exists: "finish" below opens the
+    // payment window from it after the server has answered.
+    final host = Navigator.of(context).context;
     final sessionId = '${session!['id']}';
     final orderId = session!['order_id'];
     final isPaused = session!['status'] == 'PAUSED';
@@ -1550,13 +1560,14 @@ class _ResourceCard extends StatelessWidget {
         }
         return;
       case 'finish':
+        // See _finish: the card may be gone when the server answers.
+        final orderId = session!['order_id'];
         try {
           await controller.repository.finishSession(sessionId);
-          final orderId = session!['order_id'];
           controller.refresh();
-          if (context.mounted && orderId != null) {
+          if (host.mounted && orderId != null) {
             await showSessionPaymentDialog(
-              context,
+              host,
               controller: controller,
               orderId: '$orderId',
               sessionId: sessionId,
@@ -1567,7 +1578,7 @@ class _ResourceCard extends StatelessWidget {
             controller.refresh();
           }
         } catch (e) {
-          if (context.mounted) showError(context, e);
+          if (host.mounted) showError(host, e);
         }
         return;
     }
