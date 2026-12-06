@@ -223,6 +223,15 @@ class _ClubPageState extends State<ClubPage> {
                 ],
               ),
               const SizedBox(height: 14),
+              if (sessions.isNotEmpty) ...[
+                _ExpectedPayment(
+                  sessions: sessions,
+                  resourceById: {
+                    for (final r in resources) '${r['id']}': r,
+                  },
+                ),
+                const SizedBox(height: 10),
+              ],
               if (showFamilies)
                 Wrap(
                   spacing: 8,
@@ -383,6 +392,107 @@ int sessionTimeCharge(
       (pricePerHour * sessionPlayedSeconds(session, now) / 3600).round();
   final prepaid = (session['prepaid_amount'] as num?)?.toInt() ?? 0;
   return prepaid > 0 && amount > prepaid ? prepaid : amount;
+}
+
+/// What the running tables would pay right now: their time, counted exactly
+/// as on their cards (the seat's tariff, never above a prepaid sum), plus
+/// what was put on their checks from the bar, minus the checks' discounts.
+({int total, int time, int bar, int discount, int tables}) hallExpectedPayment(
+    List<Map<String, dynamic>> sessions,
+    Map<String, Map<String, dynamic>> resourceById,
+    DateTime now) {
+  var time = 0, bar = 0, discount = 0;
+  for (final session in sessions) {
+    final tariff = resourceById['${session['resource_id']}']?['tariffs'];
+    final price =
+        tariff is Map ? (tariff['price_per_hour'] as num?) ?? 0 : 0;
+    time += sessionTimeCharge(session, price, now);
+    final orders = session['orders'];
+    final order = orders is List
+        ? (orders.isEmpty ? null : orders.first)
+        : orders;
+    if (order is Map) {
+      bar += ((order['items_amount'] as num?) ?? 0).toInt();
+      discount += ((order['discount_amount'] as num?) ?? 0).toInt();
+    }
+  }
+  final total = time + bar - discount;
+  return (
+    total: total < 0 ? 0 : total,
+    time: time,
+    bar: bar,
+    discount: discount,
+    tables: sessions.length,
+  );
+}
+
+/// A small line on the hall: how much the running tables are worth now, so
+/// the evening can be seen at a glance. Ticks every second, like the cards.
+class _ExpectedPayment extends StatefulWidget {
+  const _ExpectedPayment({required this.sessions, required this.resourceById});
+
+  final List<Map<String, dynamic>> sessions;
+  final Map<String, Map<String, dynamic>> resourceById;
+
+  @override
+  State<_ExpectedPayment> createState() => _ExpectedPaymentState();
+}
+
+class _ExpectedPaymentState extends State<_ExpectedPayment> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ru = LocaleController.instance.isRu;
+    final p =
+        hallExpectedPayment(widget.sessions, widget.resourceById, DateTime.now());
+    final parts = [
+      if (p.bar > 0) '${ru ? 'бар' : 'bar'} ${money(p.bar)}',
+      if (p.discount > 0) '${ru ? 'скидка' : 'chegirma'} −${money(p.discount)}',
+    ];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: VColors.greenSoft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
+        runSpacing: 2,
+        children: [
+          Icon(Icons.payments_outlined, size: 16, color: VColors.green),
+          Text(
+              ru
+                  ? 'Ожидается оплата (${p.tables} ${p.tables == 1 ? 'стол' : 'стол.'}):'
+                  : "To'lov kutilmoqda (${p.tables} ta stol):",
+              style: TextStyle(color: VColors.muted, fontSize: 13)),
+          Text(money(p.total),
+              style: TextStyle(
+                  color: VColors.green,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900)),
+          if (parts.isNotEmpty)
+            Text('(${ru ? 'время' : 'vaqt'} ${money(p.time)}, ${parts.join(', ')})',
+                style: TextStyle(color: VColors.subtle, fontSize: 12)),
+        ],
+      ),
+    );
+  }
 }
 
 /// True while a table waits for the cashier after its paid time ran out: the
