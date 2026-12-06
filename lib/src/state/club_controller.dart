@@ -50,6 +50,7 @@ class ClubController extends ChangeNotifier {
 
   void refresh() {
     _debounce?.cancel();
+    _lastRefresh = DateTime.now();
     revision++;
     notifyListeners();
   }
@@ -61,13 +62,28 @@ class ClubController extends ChangeNotifier {
   }
 
   Timer? _debounce;
+  DateTime _lastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Reloads caused by realtime come at most once in this time.
+  static const realtimeGap = Duration(seconds: 2);
 
   /// Realtime sends several events for one change (starting a table touches
   /// the session, the table and the order): they come within a fraction of a
   /// second and used to start as many full reloads. One is enough.
+  ///
+  /// And never more than one reload per [realtimeGap]: when the server was
+  /// slow, events kept coming, every device reloaded every screen again and
+  /// again, and the flood of requests finished the server off (a phone with
+  /// the app sent ~600 requests a minute). Events that come while a reload
+  /// is already planned are covered by it: it reads the data after them.
   void _refreshSoon() {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), refresh);
+    if (_debounce?.isActive ?? false) return;
+    final sinceLast = DateTime.now().difference(_lastRefresh);
+    var wait = realtimeGap - sinceLast;
+    if (wait < const Duration(milliseconds: 350)) {
+      wait = const Duration(milliseconds: 350);
+    }
+    _debounce = Timer(wait, refresh);
   }
 
   /// Refetches `context.club`/`member`/`role`/`profile` from the DB — needed

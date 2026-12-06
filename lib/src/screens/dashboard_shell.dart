@@ -74,8 +74,19 @@ class DashboardShell extends StatelessWidget {
     final isCashier = controller.context?.isCashier ?? false;
     final items =
         isCashier ? allItems.where((i) => i.cashierVisible).toList() : allItems;
-    final pages = items.map((i) => i.page).toList();
-    final activePage = controller.page.clamp(0, pages.length - 1);
+    final activePage = controller.page.clamp(0, items.length - 1);
+    // Every page reloads its data when it is built again. The pages behind
+    // the open one are kept as they are (see _QuietWhenHidden) instead of
+    // reloading all fifteen of them on every change; the hall («Klub») stays
+    // live: its cards pause tables whose paid time is over.
+    final pages = [
+      for (var i = 0; i < items.length; i++)
+        _QuietWhenHidden(
+          key: ValueKey(items[i].label),
+          active: i == activePage || items[i].page is ClubPage,
+          child: items[i].page,
+        ),
+    ];
     return LayoutBuilder(builder: (context, constraints) {
       // Phones and tablets in portrait: the sidebar becomes a drawer behind
       // a menu button, and the top bar drops what doesn't fit.
@@ -599,5 +610,31 @@ class _NotificationsBellState extends State<_NotificationsBell> {
         ),
       ],
     );
+  }
+}
+
+
+/// A page behind the open one: it keeps the widget it was last built with,
+/// so a change in the club (a new [ClubController.revision]) does not build
+/// it again and does not send its requests. When it is opened, it is built
+/// with the current data at once.
+class _QuietWhenHidden extends StatefulWidget {
+  const _QuietWhenHidden(
+      {super.key, required this.active, required this.child});
+
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_QuietWhenHidden> createState() => _QuietWhenHiddenState();
+}
+
+class _QuietWhenHiddenState extends State<_QuietWhenHidden> {
+  late Widget _shown = widget.child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.active) _shown = widget.child;
+    return _shown;
   }
 }
