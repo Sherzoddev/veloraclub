@@ -43,12 +43,17 @@ class _CustomersPageState extends State<CustomersPage> {
                 future: widget.controller.repository
                     .customers(widget.controller.context!.clubId),
                 builder: (context, rows) {
+                  final summary = customersSummary(rows, DateTime.now());
                   final filtered = rows
                       .where((c) => '${c['full_name']} ${c['phone']}'
                           .toLowerCase()
                           .contains(query))
                       .toList();
-                  return ListView.separated(
+                  return Column(children: [
+                    _SummaryRow(summary),
+                    const SizedBox(height: 10),
+                    Expanded(
+                        child: ListView.separated(
                       itemCount: filtered.length,
                       separatorBuilder: (_, __) => const Divider(height: 1),
                       itemBuilder: (_, i) {
@@ -121,7 +126,9 @@ class _CustomersPageState extends State<CustomersPage> {
                                         children: stats),
                                   ]
                                 ])));
-                      });
+                      },
+                    )),
+                  ]);
                 }))
       ]));
 
@@ -762,4 +769,108 @@ class _Info extends StatelessWidget {
         const Spacer(),
         Text(value, style: const TextStyle(fontWeight: FontWeight.w800))
       ]));
+}
+
+
+/// The few numbers the owner looks for on the clients page, counted from the
+/// list that is already loaded (no extra request).
+({
+  int total,
+  int withCard,
+  int inBot,
+  int new30,
+  int active30,
+  int bonus,
+  int debtors,
+  int debt,
+}) customersSummary(List<Map<String, dynamic>> rows, DateTime now) {
+  final monthAgo = now.subtract(const Duration(days: 30));
+  bool after(dynamic v) {
+    final t = DateTime.tryParse('${v ?? ''}');
+    return t != null && t.isAfter(monthAgo);
+  }
+
+  int n(dynamic v) => (v as num?)?.toInt() ?? 0;
+  var withCard = 0, inBot = 0, new30 = 0, active30 = 0, bonus = 0;
+  var debtors = 0, debt = 0;
+  for (final c in rows) {
+    if (c['card_token'] != null) withCard++;
+    if (c['telegram_id'] != null) inBot++;
+    if (after(c['created_at'])) new30++;
+    if (after(c['last_visit_at'])) active30++;
+    bonus += n(c['bonus_points']);
+    if (n(c['debt_amount']) > 0) {
+      debtors++;
+      debt += n(c['debt_amount']);
+    }
+  }
+  return (
+    total: rows.length,
+    withCard: withCard,
+    inBot: inBot,
+    new30: new30,
+    active30: active30,
+    bonus: bonus,
+    debtors: debtors,
+    debt: debt,
+  );
+}
+
+class _SummaryRow extends StatelessWidget {
+  const _SummaryRow(this.s);
+  final ({
+    int total,
+    int withCard,
+    int inBot,
+    int new30,
+    int active30,
+    int bonus,
+    int debtors,
+    int debt,
+  }) s;
+
+  @override
+  Widget build(BuildContext context) {
+    final ru = LocaleController.instance.isRu;
+    Widget chip(IconData icon, String label, String value, {Color? color}) =>
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: VColors.field,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: VColors.line),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 15, color: color ?? VColors.muted),
+            const SizedBox(width: 6),
+            Text('$label ', style: TextStyle(color: VColors.muted, fontSize: 12.5)),
+            Text(value,
+                style: TextStyle(
+                    color: color ?? VColors.ink,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13.5)),
+          ]),
+        );
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        chip(Icons.groups_outlined, ru ? 'Всего клиентов' : 'Jami mijozlar',
+            '${s.total}'),
+        chip(Icons.credit_card, ru ? 'С картой' : 'Kartasi bor', '${s.withCard}'),
+        chip(Icons.send_outlined, ru ? 'В боте' : 'Botda', '${s.inBot}'),
+        chip(Icons.person_add_alt_1_outlined,
+            ru ? 'Новых за 30 дн.' : '30 kunda yangi', '${s.new30}',
+            color: VColors.green),
+        chip(Icons.event_available_outlined,
+            ru ? 'Приходили за 30 дн.' : '30 kunda kelgan', '${s.active30}'),
+        chip(Icons.stars_outlined, ru ? 'Бонусов на счетах' : 'Ballar',
+            '${s.bonus}'),
+        if (s.debtors > 0)
+          chip(Icons.warning_amber_rounded,
+              ru ? 'Должники ${s.debtors}:' : 'Qarzdorlar ${s.debtors}:',
+              money(s.debt),
+              color: VColors.red),
+      ]),
+    );
+  }
 }
