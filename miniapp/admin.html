@@ -112,7 +112,7 @@ let tg=window.Telegram?.WebApp;
 try{tg?.ready();tg?.expand();tg?.setHeaderColor?.('#080c10');tg?.setBackgroundColor?.('#080c10')}catch(_){}
 const params=new URLSearchParams(location.search),clubId=params.get('c')||'';
 const initData=()=>window.Telegram?.WebApp?.initData||'';
-const API='https://aatriitpqpwhdcehjzip.supabase.co/functions/v1/admin-webapp';
+const API='https://mgsykcsjfxmypbcwixgf.supabase.co/functions/v1/admin-webapp';
 const icons=()=>window.lucide?.createIcons({attrs:{'stroke-width':1.8}});
 window.addEventListener('icons-ready',icons);
 const money=n=>Math.round(Number(n||0)).toLocaleString('ru-RU');

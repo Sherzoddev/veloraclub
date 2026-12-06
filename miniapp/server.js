@@ -65,7 +65,7 @@ http.createServer((request, response) => {
     'vary': 'accept-encoding',
     ...(useBr ? { 'content-encoding': 'br' } : useGzip ? { 'content-encoding': 'gzip' } : {}),
     'x-content-type-options': 'nosniff',
-    'content-security-policy': "default-src 'self' https:; script-src 'self' 'unsafe-inline' https://telegram.org https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://aatriitpqpwhdcehjzip.supabase.co; font-src 'self' data: https:; frame-ancestors https://web.telegram.org https://*.telegram.org",
+    'content-security-policy': "default-src 'self' https:; script-src 'self' 'unsafe-inline' https://telegram.org https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://mgsykcsjfxmypbcwixgf.supabase.co; font-src 'self' data: https:; frame-ancestors https://web.telegram.org https://*.telegram.org",
   });
   response.end(useBr ? page.br : useGzip ? page.gzip : page.raw);
 }).listen(port, '0.0.0.0', () => {
