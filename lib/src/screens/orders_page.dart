@@ -8,6 +8,7 @@ import '../theme.dart';
 import '../utils.dart';
 import '../widgets/common.dart';
 import '../widgets/receipt_preview.dart';
+import 'session_payment_dialog.dart';
 
 class OrdersPage extends StatefulWidget {
   const OrdersPage({super.key, required this.controller});
@@ -158,7 +159,7 @@ class _OrdersPageState extends State<OrdersPage> {
         ? null
         : await repo.client
             .from('game_sessions')
-            .select('tariff_snapshot, resources(resource_types(family))')
+            .select('status, tariff_snapshot, resources(resource_types(family))')
             .eq('id', '${order['session_id']}')
             .maybeSingle();
     final sessionRow =
@@ -216,6 +217,15 @@ class _OrdersPageState extends State<OrdersPage> {
         .toInt();
     final discount = (order['discount_amount'] as num?)?.toInt() ?? 0;
     final total = (order['total_amount'] as num?)?.toInt() ?? 0;
+    // A check whose time is over but which was never paid: the payment
+    // window only opens right after "finish", so when that moment failed
+    // (no connection, the server stalled) the check stayed open, out of the
+    // report, with no way to take the money. It can be paid from here.
+    final sessionStatus = sessionRow?['status'];
+    final canPay = order['status'] == 'OPEN' &&
+        total > 0 &&
+        (order['session_id'] == null ||
+            (sessionStatus != 'ACTIVE' && sessionStatus != 'PAUSED'));
     final sessionStartedAt = rounds.isEmpty
         ? null
         : DateTime.tryParse('${rounds.first['started_at']}');
@@ -262,6 +272,25 @@ class _OrdersPageState extends State<OrdersPage> {
           TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: Text(tr('Yopish'))),
+          if (canPay)
+            FilledButton.icon(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  await showSessionPaymentDialog(
+                    context,
+                    controller: widget.controller,
+                    orderId: '${order['id']}',
+                    sessionId: order['session_id'] == null
+                        ? null
+                        : '${order['session_id']}',
+                    resourceName: resourceName,
+                    pricePerHour: pricePerHour,
+                    familyLabel: familyLabel,
+                  );
+                  widget.controller.refresh();
+                },
+                icon: const Icon(Icons.payments_outlined),
+                label: Text(tr("To'lash"))),
           FilledButton.icon(
               onPressed: () => _printReceipt(
                   order,
