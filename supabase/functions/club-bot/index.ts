@@ -10,6 +10,7 @@
 // caller's role, not hidden behind a check.
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { parseClipMoment } from "./clipTime.ts";
 type ImagingModule = typeof import("./_imaging.ts");
 let imagingModule: Promise<ImagingModule> | null = null;
 const imaging = () => imagingModule ??= import("./_imaging.ts");
@@ -128,6 +129,21 @@ function elapsedLabel(startedAtIso: string, lang: Lang = "ru"): string {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// "🎬 Мои удары": the tables the camera program in the club can cut right now
+// (it reports them every few seconds); empty while the program is off.
+type ClipTable = { id: string; name: string };
+const clipTablesCache = new Map<string, { at: number; tables: ClipTable[] }>();
+
+async function clipTables(sb: SupabaseClient, clubId: string, maxAgeMs = 30_000): Promise<ClipTable[]> {
+  const hit = clipTablesCache.get(clubId);
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.tables;
+  const { data, error } = await sb.rpc("bot_clip_tables", { p_club_id: clubId });
+  const tables: ClipTable[] = !error && Array.isArray(data) ? data : [];
+  clipTablesCache.set(clubId, { at: Date.now(), tables });
+  return tables;
+}
 const isoDate = (y: number, mo: number, d: number) => `${y}-${pad(mo)}-${pad(d)}`;
 const fmtDateRu = (y: number, mo: number, d: number) => `${pad(d)}.${pad(mo)}.${y}`;
 
@@ -186,8 +202,14 @@ const CLIENT_LABELS = {
   bonus: { ru: "🎁 Мои бонусы", uz: "🎁 Bonuslarim" },
   me: { ru: "👤 Мои данные", uz: "👤 Ma'lumotlarim" },
   invite: { ru: "🤝 Пригласить друга", uz: "🤝 Do'stni taklif qilish" },
+  clip: { ru: "🎬 Мои удары", uz: "🎬 Mening zarbalarim" },
   lang: { ru: "🌐 Язык", uz: "🌐 Til" },
 } as const;
+// Labels of older keyboards that clients may still have on screen.
+const LEGACY_LABELS: Record<string, keyof typeof CLIENT_LABELS> = {
+  "🎬 Мой удар": "clip",
+  "🎬 Mening zarbam": "clip",
+};
 type ClientAction = keyof typeof CLIENT_LABELS;
 
 const clientLabel = (action: ClientAction, lang: Lang) => CLIENT_LABELS[action][lang];
@@ -196,7 +218,7 @@ function clientActionFor(text: string): ClientAction | null {
   for (const key of Object.keys(CLIENT_LABELS) as ClientAction[]) {
     if (CLIENT_LABELS[key].ru === text || CLIENT_LABELS[key].uz === text) return key;
   }
-  return null;
+  return LEGACY_LABELS[text] ?? null;
 }
 
 const adminKeyboard = {
@@ -222,7 +244,8 @@ const clientKeyboardFor = (lang: Lang, clubId?: string) => ({
     }]] : []),
     [{ text: clientLabel("tables", lang) }, { text: clientLabel("book", lang) }],
     [{ text: clientLabel("bonus", lang) }, { text: clientLabel("me", lang) }],
-    [{ text: clientLabel("invite", lang) }, { text: clientLabel("lang", lang) }],
+    [{ text: clientLabel("invite", lang) }, { text: clientLabel("clip", lang) }],
+    [{ text: clientLabel("lang", lang) }],
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -233,6 +256,39 @@ const contactKeyboardFor = (lang: Lang) => ({
   resize_keyboard: true,
   one_time_keyboard: true,
 });
+
+function clipReply(reason: string | undefined, ok: boolean, lang: Lang): string {
+  if (ok) {
+    return L(lang,
+      "🎬 Готовлю ролик — пришлю сюда в течение пары минут.",
+      "🎬 Videoni tayyorlayapman — bir-ikki daqiqada shu yerga yuboraman.");
+  }
+  switch (reason) {
+    case "TOO_FRESH": return L(lang, "Эта минута ещё не закончилась — подождите до её конца и напишите время ещё раз.", "Bu daqiqa hali tugamadi — oxirigacha kutib, vaqtni qayta yozing.");
+    case "TOO_OLD": return L(lang, "Запись хранится 24 часа — это время уже недоступно.", "Yozuv 24 soat saqlanadi — bu vaqt endi mavjud emas.");
+    case "BUSY": return L(lang, "Предыдущий ролик ещё готовится — подождите, пожалуйста.", "Oldingi video hali tayyorlanyapti — iltimos, kuting.");
+    case "LIMIT": return L(lang, "Слишком много запросов. Попробуйте через час.", "So'rovlar juda ko'p. Bir soatdan keyin urinib ko'ring.");
+    default: return L(lang, "Эта функция сейчас недоступна.", "Bu imkoniyat hozir mavjud emas.");
+  }
+}
+
+async function clientClipStart(sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, lang: Lang) {
+  await setPending(sb, club.club_id, tgId, null);
+  const tables = await clipTables(sb, club.club_id, 0);
+  if (!tables.length) {
+    return void send(token, chatId, L(lang,
+      "🎬 <b>Мои удары</b>\n\nСкоро здесь можно будет получить видео своего удара из записи камеры. Сейчас камеры ещё подключаются — загляните позже 🙌",
+      "🎬 <b>Mening zarbalarim</b>\n\nTez orada kamera yozuvidan o'z zarbangiz videosini olish mumkin bo'ladi. Hozir kameralar ulanmoqda — keyinroq kiring 🙌"), { reply_markup: clientKeyboardFor(lang, club.club_id) });
+  }
+  const buttons = tables.map((t) => ({ text: t.name, callback_data: `clip:t:${t.id}` }));
+  const rows: Array<typeof buttons> = [];
+  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+  await send(token, chatId, L(lang,
+    "🎬 <b>Мои удары</b>\n\nКамера записывает игру. Выберите стол и укажите время (минуту) — и я пришлю видео этой минуты.",
+    "🎬 <b>Mening zarbalarim</b>\n\nKamera o'yinni yozib boradi. Stolni tanlang, vaqtni (daqiqani) yozing — men shu daqiqaning videosini yuboraman."), {
+    reply_markup: { inline_keyboard: rows },
+  });
+}
 
 const menuFor = (role: string, lang: Lang) =>
   role === "ADMIN" ? adminKeyboard : clientKeyboardFor(lang);
@@ -982,6 +1038,7 @@ async function handleText(
       case "bonus": return void clientBonus(sb, club, token, chatId, tgId, lang);
       case "book": return void clientStartBooking(sb, club, token, chatId, tgId, lang);
       case "invite": return void clientReferral(sb, club, token, chatId, tgId, lang);
+      case "clip": return void clientClipStart(sb, club, token, chatId, tgId, lang);
       case "lang": return void showLangPicker(token, chatId, lang);
       case "me": {
         const { data } = await sb.rpc("bot_player_card", { p_club_id: club.club_id, p_tg_id: tgId });
@@ -1017,6 +1074,31 @@ async function handleText(
   }
 
   const pending = await getPending(sb, club.club_id, tgId);
+
+  if (pending?.action === "clip_time") {
+    const moment = parseClipMoment(
+      text, new Date(), todayInZone(club.timezone),
+      (y, mo, d, hh, mm) => zonedTimeToUtc(y, mo, d, hh, mm, club.timezone),
+      pending.payload?.date && typeof pending.payload.date.y === "number" ? pending.payload.date : undefined,
+    );
+    if (!moment) {
+      return void send(token, chatId, L(lang,
+        "Напишите время так: 21:47.",
+        "Vaqtni shunday yozing: 21:47."), {
+        reply_markup: { force_reply: true, input_field_placeholder: "21:47" },
+      });
+    }
+    const { data: made, error: clipError } = await sb.rpc("bot_clip_request", {
+      p_club_id: club.club_id, p_tg_id: tgId,
+      p_resource_id: String(pending.payload?.resource_id ?? ""), p_moment: moment.toISOString(),
+    });
+    if (clipError) console.error("clip request", clipError);
+    if (made?.ok) await setPending(sb, club.club_id, tgId, null);
+    await send(token, chatId, clipError ? L(lang, "Не получилось — попробуйте ещё раз.", "Bo'lmadi — yana urinib ko'ring.") : clipReply(made?.reason, Boolean(made?.ok), lang), {
+      reply_markup: clientKeyboardFor(lang, club.club_id),
+    });
+    return;
+  }
 
   if (pending?.action === "book_time") {
     const m = text.match(/^(\d{1,2})[:. ](\d{2})$/);
@@ -1179,6 +1261,56 @@ Deno.serve(async (req) => {
       const data = String(cb.data ?? "");
 
       if (data === "noop") return new Response("ok");
+
+      if (data.startsWith("clip:")) {
+        if (data === "clip:x") {
+          await setPending(sb, c.club_id, tgId, null);
+          return new Response("ok");
+        }
+        if (data.startsWith("clip:d:")) {
+          const [, , when, tableId] = data.split(":");
+          const table = (await clipTables(sb, c.club_id)).find((t) => t.id === tableId);
+          const t0 = todayInZone(c.timezone);
+          if (!table) {
+            await send(token, chatId, L(lang, "Эта функция сейчас недоступна.", "Bu imkoniyat hozir mavjud emas."), {
+              reply_markup: clientKeyboardFor(lang, c.club_id),
+            });
+            return new Response("ok");
+          }
+          const [yy, mm, dd] = when.split("-").map(Number);
+          const chosen = Date.UTC(yy, mm - 1, dd);
+          const today = Date.UTC(t0.y, t0.mo - 1, t0.d);
+          if (!(yy && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) || chosen > today || chosen < today - 86_400_000) {
+            return new Response("ok");
+          }
+          const label = `${pad(dd)}.${pad(mm)}.${yy}`;
+          await setPending(sb, c.club_id, tgId, "clip_time", { resource_id: table.id, table: table.name, date: { y: yy, mo: mm, d: dd } });
+          await send(token, chatId, L(lang,
+            `🎬 <b>${esc(table.name)}</b> · ${label}\n\nНапишите время удара, например <b>21:47</b>.`,
+            `🎬 <b>${esc(table.name)}</b> · ${label}\n\nZarba vaqtini yozing, masalan <b>21:47</b>.`), {
+            reply_markup: { force_reply: true, input_field_placeholder: "21:47" },
+          });
+          return new Response("ok");
+        }
+        const picked = (await clipTables(sb, c.club_id)).find((t) => t.id === data.slice(7));
+        if (!picked) {
+          await send(token, chatId, L(lang, "Эта функция сейчас недоступна.", "Bu imkoniyat hozir mavjud emas."), {
+            reply_markup: clientKeyboardFor(lang, c.club_id),
+          });
+          return new Response("ok");
+        }
+        const t0 = todayInZone(c.timezone);
+        await send(token, chatId, L(lang,
+          `🎬 <b>${esc(picked.name)}</b>\n\nКогда это было? Запись хранится 24 часа.`,
+          `🎬 <b>${esc(picked.name)}</b>\n\nBu qachon bo'lgan? Yozuv 24 soat saqlanadi.`), {
+          reply_markup: { inline_keyboard: [[0, 1].map((back) => {
+            const d = new Date(Date.UTC(t0.y, t0.mo - 1, t0.d - back));
+            const dl = `${back === 0 ? L(lang, "Сегодня", "Bugun") : L(lang, "Вчера", "Kecha")} · ${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}`;
+            return { text: dl, callback_data: `clip:d:${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}:${picked.id}` };
+          })] },
+        });
+        return new Response("ok");
+      }
 
       if (data === "setlang:ru" || data === "setlang:uz") {
         const newLang = data.slice(8) as Lang;
