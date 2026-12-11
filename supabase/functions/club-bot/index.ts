@@ -147,7 +147,7 @@ function dayLabel(iso: string, timeZone: string) {
 }
 
 // --- Bookings on the table board -------------------------------------------
-type Resv = { starts_at: string; ends_at: string };
+type Resv = { starts_at: string; ends_at: string; open_ended?: boolean };
 const resvOf = (r: Record<string, unknown>): Resv[] => Array.isArray(r.reservations) ? r.reservations as Resv[] : [];
 const dateKey = (iso: string | Date, timeZone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
@@ -156,6 +156,17 @@ function resvWhen(iso: string, timeZone: string, lang: Lang) {
   const today = dateKey(new Date(), timeZone) === dateKey(iso, timeZone);
   return `${today ? "" : L(lang, "завтра ", "ertaga ")}${hhmm(iso, timeZone)}`;
 }
+const VIP = (lang: Lang) => L(lang, "VIP тариф", "VIP tarif");
+// "с 21:00 · VIP тариф" for an open-ended booking, "19:00–21:00" otherwise.
+function resvSpan(v: Resv, timeZone: string, lang: Lang) {
+  return v.open_ended
+    ? `${L(lang, "с", "")} ${resvWhen(v.starts_at, timeZone, lang)}${L(lang, "", " dan")} · ${VIP(lang)}`.trim()
+    : `${resvWhen(v.starts_at, timeZone, lang)}–${hhmm(v.ends_at, timeZone)}`;
+}
+// "бронь до 22:00", or "бронь · VIP тариф" while an open-ended one holds it.
+const resvHoldLabel = (v: Resv, timeZone: string, lang: Lang) => v.open_ended
+  ? `${L(lang, "бронь", "bron")} · ${VIP(lang)}`
+  : `${L(lang, "бронь до", "bron")} ${hhmm(v.ends_at, timeZone)}${L(lang, "", " gacha")}`;
 // The booking that holds the table right now, if any.
 const resvNow = (r: Record<string, unknown>) => resvOf(r).find((v) =>
   new Date(v.starts_at).getTime() <= Date.now() && new Date(v.ends_at).getTime() > Date.now());
@@ -1040,9 +1051,9 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
     const base = !r.is_free
       ? `🔴 ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`
       : now
-      ? `🟡 ${L(lang, "бронь до", "bron")} ${hhmm(now.ends_at, tz)}${L(lang, "", " gacha")}`
+      ? `🟡 ${resvHoldLabel(now, tz, lang)}`
       : `🟢 ${L(lang, "свободен", "bo'sh")}`;
-    return next ? `${base} · 📌 ${resvWhen(next.starts_at, tz, lang)}` : base;
+    return next ? `${base} · 📌 ${resvSpan(next, tz, lang)}` : base;
   };
   const text = all.map((r) => {
     const icon = r.family === "BILLIARD" ? "⚪" : "🎮";
@@ -1061,12 +1072,12 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
   }).join("");
   const bookingsHtml = bookings.length
     ? `<h3>📌 ${L(lang, "Брони", "Bronlar")}</h3><table bordered striped compact>` +
-      bookings.map((b) => `<tr><td>${esc(b.name)}</td><td align="right"><b>${resvWhen(b.starts_at, tz, lang)}–${hhmm(b.ends_at, tz)}</b></td></tr>`).join("") +
+      bookings.map((b) => `<tr><td>${esc(b.name)}</td><td align="right"><b>${resvSpan(b, tz, lang)}</b></td></tr>`).join("") +
       `</table>`
     : "";
   const bookingsText = bookings.length
     ? `\n\n📌 <b>${L(lang, "Брони", "Bronlar")}</b>\n` +
-      bookings.map((b) => `• ${esc(b.name)} — ${resvWhen(b.starts_at, tz, lang)}–${hhmm(b.ends_at, tz)}`).join("\n")
+      bookings.map((b) => `• ${esc(b.name)} — ${resvSpan(b, tz, lang)}`).join("\n")
     : "";
   const rich =
     `<h2>🎮 ${L(lang, "Столы клуба", "Klub joylari")}</h2>` +
@@ -1371,7 +1382,7 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
   const busyRows = list.filter((r) => !r.is_free || resvNow(r));
   const nextNote = (r: Record<string, unknown>) => {
     const next = resvNext(r);
-    return next ? ` · 📌 ${resvWhen(next.starts_at, tz, lang)}` : "";
+    return next ? ` · 📌 ${resvSpan(next, tz, lang)}` : "";
   };
   const freeText = (r: Record<string, unknown>) =>
     `${icon(r)} ${r.name} · ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "ч", "soat")}${nextNote(r)}`;
@@ -1379,7 +1390,7 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
     const now = resvNow(r);
     const state = !r.is_free
       ? (r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band"))
-      : `${L(lang, "бронь до", "bron")} ${hhmm(String(now?.ends_at), tz)}${L(lang, "", " gacha")}`;
+      : now ? resvHoldLabel(now, tz, lang) : L(lang, "бронь", "bron");
     return `${icon(r)} ${r.name} · ${state}${nextNote(r)}`;
   };
   // A busy table: book it for later, or queue for the first one to free up.
@@ -1431,10 +1442,10 @@ async function askBusyChoice(
     lines.push(`🔴 ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "сейчас занят", "hozir band")}` +
       (r.planned_end_at ? ` · ${L(lang, "до", "")} ${hhmm(String(r.planned_end_at), tz)}${L(lang, "", " gacha")}` : ""));
   } else if (now) {
-    lines.push(`🟡 ${L(lang, "Бронь до", "Bron")} ${hhmm(now.ends_at, tz)}${L(lang, "", " gacha")}`);
+    lines.push(`🟡 ${resvHoldLabel(now, tz, lang)}`);
   }
   for (const v of resvOf(r)) {
-    if (v !== now) lines.push(`📌 ${L(lang, "Бронь", "Bron")} ${resvWhen(v.starts_at, tz, lang)}–${hhmm(v.ends_at, tz)}`);
+    if (v !== now) lines.push(`📌 ${L(lang, "Бронь", "Bron")} ${resvSpan(v, tz, lang)}`);
   }
   await send(token, chatId,
     `${r.family === "BILLIARD" ? "⚪" : "🎮"} <b>${esc(r.name)}</b>\n\n${lines.join("\n")}\n\n` +
@@ -1520,13 +1531,15 @@ async function askBookingTime(
     }),
   ]);
   const tz = club.timezone;
-  const ranges = ((busy?.ranges ?? []) as Array<{ starts_at: string; ends_at: string; kind?: string }>)
+  const ranges = ((busy?.ranges ?? []) as Array<Resv & { kind?: string }>)
     .filter((r) => new Date(r.ends_at).getTime() > Date.now())
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  // A VIP booking has no end, so a slot is taken when it falls inside
+  // something, or when the next thing starts less than 30 minutes after it.
   const taken = (slot: string) => {
     const [hh, mm] = slot.split(":").map(Number);
     const a = bookingSlotUtc(club, hh, mm).getTime();
-    const b = a + 60 * 60_000;
+    const b = a + 30 * 60_000;
     return ranges.some((r) => a < new Date(r.ends_at).getTime() && b > new Date(r.starts_at).getTime());
   };
   const slots = upcomingSlots(tz, 9);
@@ -1537,13 +1550,13 @@ async function askBookingTime(
     : { text: `🕒 ${x}`, callback_data: `bt:${x}`, ...(x === firstFree ? { style: "primary" } : {}) });
   const busyLines = ranges.slice(0, 6).map((r) => {
     const what = r.kind === "session" ? L(lang, "играют", "o'ynashmoqda") : L(lang, "бронь", "bron");
-    const start = new Date(r.starts_at).getTime() < Date.now() ? L(lang, "сейчас", "hozir") : resvWhen(r.starts_at, tz, lang);
-    return `• ${start}–${hhmm(r.ends_at, tz)} — ${what}`;
+    if (r.kind !== "session") return `• ${resvSpan(r, tz, lang)} — ${what}`;
+    return `• ${L(lang, "сейчас", "hozir")}–${hhmm(r.ends_at, tz)} — ${what}`;
   });
   await send(token, chatId,
     `🕒 <b>${L(lang, "На какое время?", "Qaysi vaqtga?")}</b>\n\n` +
-      L(lang, "Бронь на 1 час. Выберите время или напишите своё, например 18:30.",
-        "Bron 1 soatga. Vaqtni tanlang yoki o'zingiznikini yozing, masalan 18:30.") +
+      L(lang, "👑 Бронь по VIP тарифу: стол ваш с выбранного времени — играете сколько хотите. Выберите время или напишите своё, например 18:30.",
+        "👑 VIP tarif bo'yicha bron: tanlangan vaqtdan joy sizniki — xohlagancha o'ynaysiz. Vaqtni tanlang yoki o'zingiznikini yozing, masalan 18:30.") +
       (busyLines.length ? `\n\n🔒 <b>${L(lang, "Занято", "Band")}</b>\n${busyLines.join("\n")}` : ""),
     {
       reply_markup: {
@@ -1603,7 +1616,7 @@ async function finishBooking(
     p_tg_id: tgId,
     p_resource_id: resourceId,
     p_starts_at: when.toISOString(),
-    p_minutes: 60,
+    p_minutes: null, // VIP тариф: no end known in advance
     p_name: null,
     p_phone: null,
   });
@@ -1624,7 +1637,7 @@ async function finishBooking(
     tableName: String(data.resource_name ?? ""),
     dateLabel: ticketDateLabel(String(data.starts_at), club.timezone, lang),
     timeLabel: hhmm(String(data.starts_at), club.timezone),
-    durationLabel: L(lang, "1 час", "1 soat"),
+    durationLabel: data.open_ended ? VIP(lang) : `${L(lang, "до", "")} ${hhmm(String(data.ends_at), club.timezone)}${L(lang, "", " gacha")}`.trim(),
     lang,
   });
   const ticketRow = (k: string, v: string) => `<tr><td>${k}</td><td align="right"><b>${v}</b></td></tr>`;
@@ -1635,7 +1648,9 @@ async function finishBooking(
     ticketRow(`🎱 ${L(lang, "Стол", "Joy")}`, esc(data.resource_name)) +
     ticketRow(`📅 ${L(lang, "Дата", "Sana")}`, esc(ticketDateLabel(String(data.starts_at), club.timezone, lang))) +
     ticketRow(`🕒 ${L(lang, "Время", "Vaqt")}`, esc(hhmm(String(data.starts_at), club.timezone))) +
-    ticketRow(`⏳ ${L(lang, "Длительность", "Davomiyligi")}`, L(lang, "1 час", "1 soat")) +
+    (data.open_ended
+      ? ticketRow(`👑 ${L(lang, "Тариф", "Tarif")}`, VIP(lang))
+      : ticketRow(`⏳ ${L(lang, "До", "Gacha")}`, esc(hhmm(String(data.ends_at), club.timezone)))) +
     `</table>` +
     `<blockquote>${L(lang,
       "Ждём вас! Если планы изменятся — отмените бронь кнопкой ниже, чтобы стол достался другим.",
@@ -1667,7 +1682,8 @@ async function finishBooking(
   await Promise.all(((chats ?? []) as number[]).map((admin) =>
     send(
       token, admin,
-      `<b>Новая бронь из бота</b>\n\n${data.resource_name} · ${dayLabel(String(data.starts_at), club.timezone)}\n` +
+      `<b>Новая бронь из бота</b>\n\n${data.resource_name} · ${data.open_ended ? "с " : ""}${dayLabel(String(data.starts_at), club.timezone)}` +
+        `${data.open_ended ? " · 👑 VIP тариф" : ` – ${hhmm(String(data.ends_at), club.timezone)}`}\n` +
         `${data.customer_name ?? "Гость"}${data.customer_phone ? ` · ${data.customer_phone}` : ""}`,
       {
         reply_markup: {

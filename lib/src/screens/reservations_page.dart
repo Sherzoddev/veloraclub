@@ -94,7 +94,7 @@ class _ReservationsPageState extends State<ReservationsPage> {
                         title:
                             '${resource is Map ? resource['name'] : tr('Joy')} — ${row['customer_name'] ?? row['customers']?['full_name'] ?? ''}',
                         subtitle:
-                            '${shortDate(row['starts_at'])} — ${shortDate(row['ends_at'])} · ${row['players_count']} ${tr('o\'yinchi')} · ${row['phone'] ?? ''}',
+                            '${row['open_ended'] == true ? '${shortDate(row['starts_at'])} — VIP tarif' : '${shortDate(row['starts_at'])} — ${shortDate(row['ends_at'])}'} · ${row['players_count']} ${tr('o\'yinchi')} · ${row['phone'] ?? ''}',
                         status: '${row['status']}'.toUpperCase(),
                         onStart: () => _start(context, row),
                         onCancel: () => _cancel(context, row),
