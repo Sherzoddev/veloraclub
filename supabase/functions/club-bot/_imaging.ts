@@ -40,16 +40,6 @@ const FONTS = {
     "https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk59E9_G-bnBeA.woff2",
     "https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk59E9_C-bk.woff2",
   ],
-  // Playfair Display (Cyrillic + Latin): the year card's display face --
-  // upright 800 for the numbers, italic 700 for the little words.
-  serif: [
-    "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKfFunDTbtPY_Q.woff2",
-    "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKfFunDXbtM.woff2",
-  ],
-  serifItalic: [
-    "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFRD-vYSZviVYUb_rj3ij__anPXDTnCjmHKM4nYO7KN_k-UXtXA-W2r.woff2",
-    "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFRD-vYSZviVYUb_rj3ij__anPXDTnCjmHKM4nYO7KN_k-UXtHA-Q.woff2",
-  ],
 } as const;
 
 let wasmReady: Promise<void> | null = null;
@@ -266,170 +256,150 @@ export async function renderTicket(opts: {
 }
 
 // --- 5. «Мой 2026»: year-in-review card ---------------------------------------
-// A Russian-billiards table seen from above: mahogany rail with six pockets,
-// emerald felt under a lamp, a pyramid of ivory balls and the red cue ball,
-// the year set in gold. Pure SVG, 4:5 (reads well in a chat and as a story).
-// All wording comes in ready-made from the bot; this only lays it out.
+// BILLION has its own art (assets/year2026_billion.jpg: the club's design with
+// every per-client spot wiped clean); the text is laid over it at the same
+// places and sizes. Other clubs get a plain green-and-gold card.
 
 export type YearTile = { label: string; value: string };
 
-const GOLD_STOPS = `<stop offset="0" stop-color="#FFF1C1"/><stop offset="0.45" stop-color="#E9C46A"/><stop offset="0.75" stop-color="#B8862F"/><stop offset="1" stop-color="#F6DE97"/>`;
-
-/// One glossy ball: soft shadow on the felt, body gradient, specular spot,
-/// and (ivory balls) the printed number.
-function ball(cx: number, cy: number, r: number, kind: "ivory" | "red", num?: number): string {
-  const body = kind === "red" ? "url(#ballRed)" : "url(#ballIvory)";
-  const label = num == null ? "" :
-    `<text x="${cx}" y="${cy + r * 0.3}" font-family="Manrope" font-weight="800" font-size="${Math.round(r * 0.82)}" fill="#2A2118" text-anchor="middle">${num}</text>`;
-  return `
-    <ellipse cx="${cx + r * 0.18}" cy="${cy + r * 0.78}" rx="${r * 0.95}" ry="${r * 0.42}" fill="#000" fill-opacity="0.45" filter="url(#soft)"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="${body}"/>
-    ${label}
-    <ellipse cx="${cx - r * 0.36}" cy="${cy - r * 0.42}" rx="${r * 0.32}" ry="${r * 0.2}" fill="#fff" fill-opacity="0.85" transform="rotate(-28 ${cx - r * 0.36} ${cy - r * 0.42})"/>`;
-}
-
-/// Four-point twinkle.
-function sparkle(x: number, y: number, s: number, o: number): string {
-  return `<path d="M${x} ${y - s} Q${x + s * 0.16} ${y - s * 0.16} ${x + s} ${y} Q${x + s * 0.16} ${y + s * 0.16} ${x} ${y + s} Q${x - s * 0.16} ${y + s * 0.16} ${x - s} ${y} Q${x - s * 0.16} ${y - s * 0.16} ${x} ${y - s}Z" fill="#F6DE97" fill-opacity="${o}"/>`;
-}
-
-export async function renderYearCard(opts: {
+export type YearCard = {
   clubName: string;
   year: number;
   name: string;
   bigValue: string;         // "50" -- or "" for the welcome variant
   bigLabel: string;         // "часов за столом" / "Всё только начинается"
   bigNote: string;          // "это больше двух суток"
-  tiles: YearTile[];        // up to 4
+  tiles: YearTile[];        // exactly 4: visits, favourite table, latest leave, longest game
   title: string;            // "Король клуба"
-  subtitle: string;         // "№1 из 38 игроков клуба"
+  rankPrefix: string;       // "лучший из" -- the line under the ribbon is
+  rankNumber: string;       // "38"            prefix + number + suffix,
+  rankSuffix: string;       // "игроков клуба"  the number set larger
   footer: string;           // "@billion_bot"
   lang: "ru" | "uz";
-}): Promise<Uint8Array> {
-  const { clubName, year, name, bigValue, bigLabel, bigNote, tiles, title, subtitle, footer, lang } = opts;
-  const [extrabold, bold, medium, serif, serifItalic] = await Promise.all([
-    font("extrabold"), font("bold"), font("medium"), font("serif"), font("serifItalic"),
+};
+
+const yearArtCache = new Map<string, string>();
+async function yearArt(file: string): Promise<string> {
+  const cached = yearArtCache.get(file);
+  if (cached) return cached;
+  const bytes = new Uint8Array(await (await fetch(new URL(`./assets/${file}`, import.meta.url))).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const uri = `data:image/jpeg;base64,${btoa(bin)}`;
+  yearArtCache.set(file, uri);
+  return uri;
+}
+
+const hasYearArt = (clubName: string, year: number) => year === 2026 && /billion/i.test(clubName);
+
+/// Fake italic for Manrope (it has no italic face): a slant around (x, y).
+const slant = (x: number, y: number) => `transform="translate(${x} ${y}) skewX(-11) translate(${-x} ${-y})"`;
+
+export async function renderYearCard(c: YearCard): Promise<Uint8Array> {
+  return hasYearArt(c.clubName, c.year) ? renderYearBillion(c) : renderYearGeneric(c);
+}
+
+async function renderYearBillion(c: YearCard): Promise<Uint8Array> {
+  const [art, extrabold, bold, medium] = await Promise.all([
+    yearArt("year2026_billion.jpg"), font("extrabold"), font("bold"), font("medium"),
   ]);
-  const w = 1080, h = 1350;
-  const rail = 46;              // mahogany rail width
-  const cx = w / 2;
-  const nameSize = name.length > 24 ? 34 : name.length > 16 ? 40 : 46;
+  const w = 1122, h = 1402;
+  const nameSize = c.name.length > 26 ? 30 : c.name.length > 18 ? 36 : 42;
 
-  // The Russian pyramid: 15 ivory balls, apex towards the red cue ball, which
-  // sits on the aiming line as if the break is a second away.
-  const r = 29;
-  const rowStep = r * 2 * 0.866 + 1;
-  const apexX = 690, apexY = 640;
-  let pyramid = "";
-  let n = 1;
-  for (let row = 0; row < 5; row++) {
-    for (let k = 0; k <= row; k++) {
-      pyramid += ball(apexX + row * rowStep, apexY + (k - row / 2) * (r * 2 + 1), r, "ivory", n++);
-    }
-  }
-  const cueX = 520;
-  const cue = `<line x1="${cueX + r + 8}" y1="${apexY}" x2="${apexX - r - 10}" y2="${apexY}" stroke="#FBF6E9" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"/>` +
-    ball(cueX, apexY, r, "red");
+  // The pyramid in the art (15 balls; the 15th was added into the apex of the
+  // rack), numbered row by row.
+  const balls = [
+    [720, 610], [784, 610], [845, 610], [903, 610], [961, 610],
+    [758, 662], [821, 662], [878, 662], [935, 662],
+    [792, 712], [852, 712], [907, 712],
+    [829, 765], [881, 765],
+    [855, 817],
+  ].map(([x, y], i) =>
+    `<text x="${x}" y="${y + 8}" font-family="Manrope" font-weight="800" font-size="${i >= 9 ? 21 : 23}" fill="#2B2416" fill-opacity="0.92" text-anchor="middle">${i + 1}</text>`).join("");
 
-  const sparkles = [
-    [150, 150, 16, 0.9], [905, 168, 12, 0.7], [960, 300, 20, 0.85], [118, 410, 10, 0.55],
-    [840, 112, 8, 0.6], [1000, 470, 9, 0.5], [92, 250, 7, 0.5], [770, 330, 7, 0.45],
-  ].map(([x, y, s, o]) => sparkle(x, y, s, o)).join("");
-  const snow = Array.from({ length: 46 }, (_, i) => {
-    const x = 70 + ((i * 197) % 940);
-    const y = 70 + ((i * 131) % 470);
-    const rr = 1.2 + (i % 3) * 0.9;
-    return `<circle cx="${x}" cy="${y}" r="${rr}" fill="#FFFFFF" fill-opacity="${0.12 + (i % 4) * 0.06}"/>`;
+  const tilePos = [[207, 960], [627, 960], [207, 1083], [627, 1083]];
+  const tiles = c.tiles.slice(0, 4).map((t, i) => {
+    const [x, y] = tilePos[i];
+    const size = t.value.length > 11 ? 40 : t.value.length > 8 ? 48 : 58;
+    return `<text x="${x}" y="${y}" font-family="Manrope" font-weight="800" font-size="${size}" fill="#F4EFE4" filter="url(#lift)">${esc(t.value)}</text>`;
   }).join("");
 
-  // Stats: an elegant 2x2 scoreboard -- gold hairlines, no boxes.
-  const tx = [96, 572], ty = [905, 1035];
-  const tileSvg = tiles.slice(0, 4).map((t, i) => {
-    const x = tx[i % 2], y = ty[Math.floor(i / 2)];
-    const vSize = t.value.length > 12 ? 40 : t.value.length > 8 ? 48 : 58;
-    return `
-      <text x="${x}" y="${y}" font-family="Manrope" font-weight="700" font-size="18" letter-spacing="3" fill="#E9C46A" fill-opacity="0.9">${esc(t.label.toUpperCase())}</text>
-      <text x="${x}" y="${y + 66}" font-family="Playfair Display" font-weight="800" font-size="${vSize}" fill="#FBF6E9">${esc(t.value)}</text>`;
-  }).join("");
-
-  // Gold ribbon for the title, sized to the text.
-  const ribbonW = Math.min(820, Math.max(420, Math.round(title.length * 25) + 150));
-  const rx0 = cx - ribbonW / 2, ry0 = 1148, rh = 70;
-  const ribbon = `
-    <path d="M${rx0 - 34} ${ry0 + 12} L${rx0 + 18} ${ry0 + 12} L${rx0 + 18} ${ry0 + rh + 12} L${rx0 - 34} ${ry0 + rh + 12} L${rx0 - 14} ${ry0 + rh / 2 + 12}Z" fill="#8C6420"/>
-    <path d="M${rx0 + ribbonW + 34} ${ry0 + 12} L${rx0 + ribbonW - 18} ${ry0 + 12} L${rx0 + ribbonW - 18} ${ry0 + rh + 12} L${rx0 + ribbonW + 34} ${ry0 + rh + 12} L${rx0 + ribbonW + 14} ${ry0 + rh / 2 + 12}Z" fill="#8C6420"/>
-    <rect x="${rx0}" y="${ry0}" width="${ribbonW}" height="${rh}" rx="6" fill="url(#gold)"/>
-    <rect x="${rx0 + 8}" y="${ry0 + 8}" width="${ribbonW - 16}" height="${rh - 16}" rx="3" fill="none" stroke="#5A3F12" stroke-opacity="0.35" stroke-width="1.5"/>
-    <text x="${cx}" y="${ry0 + 47}" font-family="Manrope" font-weight="800" font-size="30" letter-spacing="4" fill="#2A1C06" text-anchor="middle">${esc(title.toUpperCase())}</text>`;
-
-  const hero = bigValue
-    ? `<text x="96" y="700" font-family="Playfair Display" font-weight="800" font-size="${bigValue.length > 3 ? 170 : 210}" fill="#FBF6E9">${esc(bigValue)}</text>
-       <text x="102" y="768" font-family="Manrope" font-weight="700" font-size="34" fill="#FBF6E9">${esc(bigLabel)}</text>
-       <text x="102" y="812" font-family="Playfair Display" font-style="italic" font-weight="700" font-size="28" fill="#E9C46A">${esc(bigNote)}</text>`
-    : `<text x="96" y="640" font-family="Playfair Display" font-weight="800" font-size="64" fill="#FBF6E9">${esc(bigLabel)}</text>
-       <text x="100" y="700" font-family="Playfair Display" font-style="italic" font-weight="700" font-size="32" fill="#E9C46A">${esc(bigNote)}</text>`;
-
-  const pocket = (x: number, y: number) =>
-    `<circle cx="${x}" cy="${y}" r="34" fill="#050505"/><circle cx="${x}" cy="${y}" r="34" fill="none" stroke="#C9A24D" stroke-opacity="0.55" stroke-width="3"/>`;
+  // Ribbon text: starts right after the crown, shrinks to fit before the tip.
+  const titleText = c.title.toUpperCase();
+  const titleSize = Math.min(34, Math.floor(305 / Math.max(1, titleText.length * 0.66)));
+  const hero = c.bigValue
+    ? `<text x="200" y="725" font-family="Manrope" font-weight="800" font-size="${c.bigValue.length > 3 ? 150 : 190}" fill="url(#ivory)" filter="url(#lift)">${esc(c.bigValue)}</text>
+       <text x="205" y="790" font-family="Manrope" font-weight="700" font-size="34" fill="#F4EFE4">${esc(c.bigLabel)}</text>
+       <text x="205" y="824" font-family="Manrope" font-weight="700" font-size="25" fill="#E2B85C" ${slant(205, 824)}>${esc(c.bigNote)}</text>`
+    : (() => {
+      // Two lines, so it stays clear of the cue ball and the pyramid.
+      const words = c.bigLabel.split(" ");
+      const half = Math.ceil(words.length / 2);
+      const [l1, l2] = [words.slice(0, half).join(" "), words.slice(half).join(" ")];
+      return `<text x="200" y="660" font-family="Manrope" font-weight="800" font-size="56" fill="#F4EFE4" filter="url(#lift)">${esc(l1)}</text>
+       <text x="200" y="728" font-family="Manrope" font-weight="800" font-size="56" fill="#F4EFE4" filter="url(#lift)">${esc(l2)}</text>
+       <text x="205" y="790" font-family="Manrope" font-weight="700" font-size="27" fill="#E2B85C" ${slant(205, 790)}>${esc(c.bigNote)}</text>`;
+    })();
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
     <defs>
-      <radialGradient id="felt" cx="0.5" cy="0.34" r="0.78">
-        <stop offset="0" stop-color="#2F8A57"/>
-        <stop offset="0.45" stop-color="#17603A"/>
-        <stop offset="1" stop-color="#062A17"/>
-      </radialGradient>
-      <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#6E3A1E"/><stop offset="0.5" stop-color="#3E1D0E"/><stop offset="1" stop-color="#5A2E16"/>
+      <linearGradient id="goldName" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#F3D38B"/><stop offset="1" stop-color="#C99A45"/>
       </linearGradient>
-      <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">${GOLD_STOPS}</linearGradient>
-      <linearGradient id="goldText" x1="0" y1="0" x2="0" y2="1">${GOLD_STOPS}</linearGradient>
-      <radialGradient id="ballIvory" cx="0.36" cy="0.32" r="0.75">
-        <stop offset="0" stop-color="#FFFFFF"/><stop offset="0.35" stop-color="#F7F0DC"/><stop offset="0.8" stop-color="#D9CBA4"/><stop offset="1" stop-color="#A8966A"/>
-      </radialGradient>
-      <radialGradient id="ballRed" cx="0.36" cy="0.32" r="0.75">
-        <stop offset="0" stop-color="#FF8A7A"/><stop offset="0.35" stop-color="#E0362A"/><stop offset="0.85" stop-color="#8E1410"/><stop offset="1" stop-color="#5A0A08"/>
-      </radialGradient>
-      <radialGradient id="lamp" cx="0.5" cy="0.3" r="0.5">
-        <stop offset="0" stop-color="#FFF6D6" stop-opacity="0.18"/><stop offset="1" stop-color="#FFF6D6" stop-opacity="0"/>
-      </radialGradient>
-      <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
-      <filter id="glow" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="14"/></filter>
-      <filter id="grain" x="0" y="0" width="100%" height="100%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7"/>
-        <feColorMatrix type="saturate" values="0"/>
-        <feComponentTransfer><feFuncA type="linear" slope="0.07"/></feComponentTransfer>
+      <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#FFFFFF"/><stop offset="0.6" stop-color="#F1ECE0"/><stop offset="1" stop-color="#CFC7B4"/>
+      </linearGradient>
+      <filter id="lift" x="-10%" y="-20%" width="130%" height="150%">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="4"/>
+        <feOffset dx="0" dy="5" result="b"/>
+        <feComponentTransfer><feFuncA type="linear" slope="0.6"/></feComponentTransfer>
+        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
       </filter>
     </defs>
-
-    <rect width="${w}" height="${h}" fill="url(#wood)"/>
-    <rect x="${rail - 10}" y="${rail - 10}" width="${w - (rail - 10) * 2}" height="${h - (rail - 10) * 2}" rx="18" fill="none" stroke="url(#gold)" stroke-width="2" stroke-opacity="0.7"/>
-    <rect x="${rail}" y="${rail}" width="${w - rail * 2}" height="${h - rail * 2}" rx="10" fill="url(#felt)"/>
-    <rect x="${rail}" y="${rail}" width="${w - rail * 2}" height="${h - rail * 2}" rx="10" filter="url(#grain)"/>
-    <rect x="${rail}" y="${rail}" width="${w - rail * 2}" height="${h - rail * 2}" rx="10" fill="url(#lamp)"/>
-    ${pocket(rail, rail)}${pocket(w - rail, rail)}${pocket(rail, h - rail)}${pocket(w - rail, h - rail)}
-    ${pocket(rail - 6, h / 2)}${pocket(w - rail + 6, h / 2)}
-    ${snow}${sparkles}
-
-    <text x="${cx}" y="148" font-family="Manrope" font-weight="700" font-size="22" letter-spacing="8" fill="#E9C46A" text-anchor="middle">${esc(clubName.toUpperCase())}</text>
-    <text x="${cx}" y="228" font-family="Playfair Display" font-style="italic" font-weight="700" font-size="54" fill="#FBF6E9" text-anchor="middle">${esc(L(lang, "мой", "mening"))}</text>
-    <text x="${cx}" y="418" font-family="Playfair Display" font-weight="800" font-size="230" fill="#E9C46A" fill-opacity="0.35" text-anchor="middle" filter="url(#glow)">${year}</text>
-    <text x="${cx}" y="418" font-family="Playfair Display" font-weight="800" font-size="230" fill="url(#goldText)" text-anchor="middle">${year}</text>
-    <text x="${cx}" y="482" font-family="Manrope" font-weight="700" font-size="${nameSize}" fill="#FBF6E9" fill-opacity="0.9" text-anchor="middle">${esc(name)}</text>
-    <line x1="${cx - 60}" y1="512" x2="${cx + 60}" y2="512" stroke="url(#gold)" stroke-width="2"/>
-
+    <image href="${art}" x="0" y="0" width="${w}" height="${h}"/>
+    <text x="${w / 2}" y="500" font-family="Manrope" font-weight="700" font-size="${nameSize}" fill="url(#goldName)" text-anchor="middle">${esc(c.name)}</text>
     ${hero}
-    ${bigValue ? pyramid + cue : `<g transform="translate(60 40)">${pyramid}</g>`}
-
-    <line x1="96" y1="860" x2="${w - 96}" y2="860" stroke="#E9C46A" stroke-opacity="0.35" stroke-width="1.5"/>
-    <line x1="${cx}" y1="882" x2="${cx}" y2="1110" stroke="#E9C46A" stroke-opacity="0.25" stroke-width="1.5"/>
-    ${tileSvg}
-
-    ${ribbon}
-    <text x="${cx}" y="1262" font-family="Playfair Display" font-style="italic" font-weight="700" font-size="30" fill="#FBF6E9" text-anchor="middle">${esc(subtitle)}</text>
-    <text x="${cx}" y="1298" font-family="Manrope" font-weight="500" font-size="19" letter-spacing="2" fill="#E9C46A" fill-opacity="0.75" text-anchor="middle">${esc(footer)}</text>
+    ${balls}
+    ${tiles}
+    <text x="476" y="${1153 + titleSize * 0.36}" font-family="Manrope" font-weight="800" font-size="${titleSize}" fill="#2A1A05" ${slant(476, 1153)}>${esc(titleText)}</text>
+    <text x="${w / 2}" y="1236" font-family="Manrope" font-weight="500" font-size="26" letter-spacing="2" fill="#E2B85C" text-anchor="middle" ${slant(w / 2, 1236)}>${esc(c.rankPrefix)} <tspan font-weight="800" font-size="36" fill="#F0C964">${esc(c.rankNumber)}</tspan> ${esc(c.rankSuffix)}</text>
   </svg>`;
-  // Manrope must come first: with Playfair loaded ahead of it, resvg ends up
-  // drawing the "Manrope" text in Playfair too.
-  return rasterize(svg, w, [extrabold, bold, medium, serif, serifItalic]);
+  return rasterize(svg, w, [extrabold, bold, medium]);
+}
+
+async function renderYearGeneric(c: YearCard): Promise<Uint8Array> {
+  const [extrabold, bold, medium] = await Promise.all([font("extrabold"), font("bold"), font("medium")]);
+  const w = 1080, h = 1350, cx = w / 2;
+  const tilePos = [[110, 930], [580, 930], [110, 1060], [580, 1060]];
+  const tiles = c.tiles.slice(0, 4).map((t, i) => {
+    const [x, y] = tilePos[i];
+    const size = t.value.length > 11 ? 38 : t.value.length > 8 ? 46 : 54;
+    return `<text x="${x}" y="${y - 50}" font-family="Manrope" font-weight="700" font-size="22" fill="#E9C46A">${esc(t.label)}</text>
+      <text x="${x}" y="${y + 8}" font-family="Manrope" font-weight="800" font-size="${size}" fill="#F4EFE4">${esc(t.value)}</text>`;
+  }).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    <defs>
+      <radialGradient id="bg" cx="0.5" cy="0.3" r="0.9"><stop offset="0" stop-color="#1D5A38"/><stop offset="1" stop-color="#03140B"/></radialGradient>
+      <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE7A3"/><stop offset="0.5" stop-color="#E2B85C"/><stop offset="1" stop-color="#A87A2C"/></linearGradient>
+    </defs>
+    <rect width="${w}" height="${h}" fill="url(#bg)"/>
+    <rect x="40" y="40" width="${w - 80}" height="${h - 80}" rx="36" fill="none" stroke="url(#gold)" stroke-width="3" stroke-opacity="0.8"/>
+    <text x="${cx}" y="150" font-family="Manrope" font-weight="800" font-size="46" letter-spacing="6" fill="#F4EFE4" text-anchor="middle">${esc(c.clubName.toUpperCase())}</text>
+    <text x="${cx}" y="235" font-family="Manrope" font-weight="700" font-size="30" letter-spacing="14" fill="url(#gold)" text-anchor="middle">${esc(L(c.lang, "МОЙ", "MENING"))}</text>
+    <text x="${cx}" y="420" font-family="Manrope" font-weight="800" font-size="200" fill="url(#gold)" text-anchor="middle">${c.year}</text>
+    <text x="${cx}" y="490" font-family="Manrope" font-weight="700" font-size="40" fill="url(#gold)" text-anchor="middle">${esc(c.name)}</text>
+    ${c.bigValue
+      ? `<text x="110" y="700" font-family="Manrope" font-weight="800" font-size="180" fill="#F4EFE4">${esc(c.bigValue)}</text>
+         <text x="114" y="760" font-family="Manrope" font-weight="700" font-size="34" fill="#F4EFE4">${esc(c.bigLabel)}</text>
+         <text x="114" y="800" font-family="Manrope" font-weight="700" font-size="26" fill="#E9C46A" ${slant(114, 800)}>${esc(c.bigNote)}</text>`
+      : `<text x="110" y="680" font-family="Manrope" font-weight="800" font-size="54" fill="#F4EFE4">${esc(c.bigLabel)}</text>
+         <text x="114" y="730" font-family="Manrope" font-weight="700" font-size="28" fill="#E9C46A" ${slant(114, 730)}>${esc(c.bigNote)}</text>`}
+    <line x1="110" y1="840" x2="${w - 110}" y2="840" stroke="#E9C46A" stroke-opacity="0.4"/>
+    ${tiles}
+    <rect x="${cx - 260}" y="1130" width="520" height="70" rx="12" fill="url(#gold)"/>
+    <text x="${cx}" y="1176" font-family="Manrope" font-weight="800" font-size="30" letter-spacing="2" fill="#2A1A05" text-anchor="middle">${esc(c.title.toUpperCase())}</text>
+    <text x="${cx}" y="1250" font-family="Manrope" font-weight="500" font-size="26" fill="#E9C46A" text-anchor="middle">${esc(c.rankPrefix)} <tspan font-weight="800">${esc(c.rankNumber)}</tspan> ${esc(c.rankSuffix)}</text>
+    <text x="${cx}" y="1300" font-family="Manrope" font-weight="500" font-size="20" fill="#F4EFE4" fill-opacity="0.5" text-anchor="middle">${esc(c.footer)}</text>
+  </svg>`;
+  return rasterize(svg, w, [extrabold, bold, medium]);
 }
