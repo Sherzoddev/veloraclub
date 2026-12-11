@@ -10,6 +10,7 @@ and a client's moment is cut out of them. Old pieces are deleted.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Callable, Optional
@@ -30,6 +32,11 @@ SEGMENT_SECONDS = 60
 NAME_FORMAT = "%Y%m%d_%H%M%S"
 NAME_RE = re.compile(r"^(\d{8}_\d{6})\.ts$")
 RESTART_AFTER = 5.0
+# ffmpeg alive but no piece growing for this long: it hangs (a camera that
+# reset the connection can leave it waiting for ever). It is restarted.
+STALL_SECONDS = 180.0
+# How long ffmpeg waits for a silent camera before giving up (microseconds).
+RTSP_TIMEOUT_US = 15_000_000
 
 
 def safe_name(text: str) -> str:
@@ -56,7 +63,9 @@ def segment_command(exe: str, source: str, folder: Path) -> list[str]:
     """ffmpeg that copies the stream into pieces named by their start time."""
     cmd = [exe, "-hide_banner", "-loglevel", "warning"]
     if source.lower().startswith(("rtsp://", "rtsps://")):
-        cmd += ["-rtsp_transport", "tcp"]
+        # -timeout: a camera that stops answering ends ffmpeg instead of
+        # leaving it waiting for ever (then it is simply started again).
+        cmd += ["-rtsp_transport", "tcp", "-timeout", str(RTSP_TIMEOUT_US)]
     cmd += [
         "-i", source, "-map", "0:v:0", "-c", "copy", "-an",
         "-f", "segment", "-segment_time", str(SEGMENT_SECONDS), "-segment_atclocktime", "1",
@@ -66,20 +75,59 @@ def segment_command(exe: str, source: str, folder: Path) -> list[str]:
     return cmd
 
 
+def newest_piece_time(folder: Path) -> Optional[float]:
+    """When the newest piece of the folder was last written to (its mtime):
+    the piece being recorded grows all the time, so this is "now" while the
+    recording goes on."""
+    newest = None
+    try:
+        for entry in os.scandir(folder):
+            if entry.name.endswith(".ts"):
+                try:
+                    t = entry.stat().st_mtime
+                except OSError:
+                    continue
+                if newest is None or t > newest:
+                    newest = t
+    except OSError:
+        return None
+    return newest
+
+
+def _drain(stream, tail) -> None:
+    """Reads ffmpeg's messages as they come. Unread, they fill the pipe and
+    ffmpeg stops (it waits to write the next warning): alive, recording
+    nothing — exactly what happened after a camera reset its connection."""
+    try:
+        while True:
+            chunk = stream.read(4096) if hasattr(stream, "read") else b""
+            if not chunk:
+                return
+            tail.append(chunk)
+    except Exception:
+        return
+
+
 class CameraRecorder(threading.Thread):
-    """Keeps one ffmpeg running for a camera; starts it again if it stops."""
+    """Keeps one ffmpeg running for a camera; starts it again if it stops,
+    and if it hangs (no piece written for STALL_SECONDS)."""
 
     def __init__(self, table: str, source: str, folder: Path, stop: threading.Event,
                  popen: Callable = subprocess.Popen, exe: Optional[str] = None,
-                 restart_after: float = RESTART_AFTER):
+                 restart_after: float = RESTART_AFTER, stall_after: float = STALL_SECONDS,
+                 check_every: float = 15.0, clock: Callable[[], float] = time.time):
         super().__init__(name=f"record-{table}", daemon=True)
         self.table, self.source, self.folder = table, source, folder
         self._stop_event = stop
         self.popen = popen
         self.exe = exe
         self.restart_after = restart_after
+        self.stall_after = stall_after
+        self.check_every = check_every
+        self.clock = clock
         self.starts = 0
-        self._warned = False
+        self.stalls = 0
+        self._warned = False  # an outage was reported and is not over yet
 
     def run(self) -> None:
         exe = self.exe or ffmpeg_exe()
@@ -89,20 +137,22 @@ class CameraRecorder(threading.Thread):
         self.folder.mkdir(parents=True, exist_ok=True)
         while not self._stop_event.is_set():
             proc = None
+            tail: deque = deque(maxlen=8)
             try:
                 proc = self.popen(segment_command(exe, self.source, self.folder),
                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.PIPE, creationflags=_no_window())
+                threading.Thread(target=_drain, args=(proc.stderr, tail), daemon=True,
+                                 name=f"record-log-{self.table}").start()
                 self.starts += 1
                 if self.starts == 1:
                     log.info("Запись на компьютере: стол «%s» пишется", self.table)
-                while proc.poll() is None and not self._stop_event.is_set():
-                    self._stop_event.wait(1)
+                self._watch(proc)
             except OSError as e:
                 log.warning("Запись на компьютере: не запустился видеокодер (%s)", e)
             finally:
                 if proc is not None:
-                    self._finish(proc)
+                    self._finish(proc, tail)
             if self._stop_event.is_set():
                 return
             if not self._warned:
@@ -111,7 +161,29 @@ class CameraRecorder(threading.Thread):
                             self.table)
             self._stop_event.wait(self.restart_after)
 
-    def _finish(self, proc) -> None:
+    def _watch(self, proc) -> None:
+        """Waits while ffmpeg runs; stops it if it hangs. Reports when a
+        recording that was interrupted goes on again."""
+        started = self.clock()
+        last_check = started
+        while proc.poll() is None and not self._stop_event.is_set():
+            self._stop_event.wait(1)
+            now = self.clock()
+            if now - last_check < self.check_every:
+                continue
+            last_check = now
+            newest = newest_piece_time(self.folder)
+            if newest is not None and newest >= started and self._warned:
+                self._warned = False
+                log.info("Запись на компьютере: стол «%s» снова пишется", self.table)
+            alive_since = max(started, newest or 0.0)
+            if now - alive_since > self.stall_after:
+                self.stalls += 1
+                log.warning("Запись на компьютере: стол «%s» не пишется уже %d мин, "
+                            "перезапускаю запись", self.table, int((now - alive_since) // 60))
+                return
+
+    def _finish(self, proc, chunks=None) -> None:
         try:
             if proc.poll() is None:
                 try:
@@ -123,13 +195,17 @@ class CameraRecorder(threading.Thread):
                     proc.wait(timeout=5)
                 except Exception:
                     proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
             if self._stop_event.is_set():
                 return
-            tail = b""
-            try:
-                tail = (proc.stderr.read() or b"")[-300:]
-            except Exception:
-                pass
+            time.sleep(0.05)  # the reader takes the last words
+            tail = b"".join(chunks or [])[-300:]
             if tail:
                 log.warning("Запись на компьютере: %s",
                             _hide_password(tail.decode("utf-8", "replace"), self.source))
