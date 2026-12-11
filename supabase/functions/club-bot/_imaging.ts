@@ -254,3 +254,152 @@ export async function renderTicket(opts: {
   </svg>`;
   return rasterize(svg, w, [extrabold, bold, medium]);
 }
+
+// --- 5. «Мой 2026»: year-in-review card ---------------------------------------
+// BILLION has its own art (assets/year2026_billion.jpg: the club's design with
+// every per-client spot wiped clean); the text is laid over it at the same
+// places and sizes. Other clubs get a plain green-and-gold card.
+
+export type YearTile = { label: string; value: string };
+
+export type YearCard = {
+  clubName: string;
+  year: number;
+  name: string;
+  bigValue: string;         // "50" -- or "" for the welcome variant
+  bigLabel: string;         // "часов за столом" / "Всё только начинается"
+  bigNote: string;          // "это больше двух суток"
+  tiles: YearTile[];        // exactly 4: visits, favourite table, latest leave, longest game
+  title: string;            // "Король клуба"
+  rankPrefix: string;       // "лучший из" -- the line under the ribbon is
+  rankNumber: string;       // "38"            prefix + number + suffix,
+  rankSuffix: string;       // "игроков клуба"  the number set larger
+  footer: string;           // "@billion_bot"
+  lang: "ru" | "uz";
+};
+
+const yearArtCache = new Map<string, string>();
+async function yearArt(file: string): Promise<string> {
+  const cached = yearArtCache.get(file);
+  if (cached) return cached;
+  const bytes = new Uint8Array(await (await fetch(new URL(`./assets/${file}`, import.meta.url))).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const uri = `data:image/jpeg;base64,${btoa(bin)}`;
+  yearArtCache.set(file, uri);
+  return uri;
+}
+
+const hasYearArt = (clubName: string, year: number) => year === 2026 && /billion/i.test(clubName);
+
+/// Fake italic for Manrope (it has no italic face): a slant around (x, y).
+const slant = (x: number, y: number) => `transform="translate(${x} ${y}) skewX(-11) translate(${-x} ${-y})"`;
+
+export async function renderYearCard(c: YearCard): Promise<Uint8Array> {
+  return hasYearArt(c.clubName, c.year) ? renderYearBillion(c) : renderYearGeneric(c);
+}
+
+async function renderYearBillion(c: YearCard): Promise<Uint8Array> {
+  const [art, extrabold, bold, medium] = await Promise.all([
+    yearArt("year2026_billion.jpg"), font("extrabold"), font("bold"), font("medium"),
+  ]);
+  const w = 1122, h = 1402;
+  const nameSize = c.name.length > 26 ? 30 : c.name.length > 18 ? 36 : 42;
+
+  // The pyramid in the art (15 balls; the 15th was added into the apex of the
+  // rack), numbered row by row.
+  const balls = [
+    [720, 610], [784, 610], [845, 610], [903, 610], [961, 610],
+    [758, 662], [821, 662], [878, 662], [935, 662],
+    [792, 712], [852, 712], [907, 712],
+    [829, 765], [881, 765],
+    [855, 817],
+  ].map(([x, y], i) =>
+    `<text x="${x}" y="${y + 8}" font-family="Manrope" font-weight="800" font-size="${i >= 9 ? 21 : 23}" fill="#2B2416" fill-opacity="0.92" text-anchor="middle">${i + 1}</text>`).join("");
+
+  const tilePos = [[207, 960], [627, 960], [207, 1083], [627, 1083]];
+  const tiles = c.tiles.slice(0, 4).map((t, i) => {
+    const [x, y] = tilePos[i];
+    const size = t.value.length > 11 ? 40 : t.value.length > 8 ? 48 : 58;
+    return `<text x="${x}" y="${y}" font-family="Manrope" font-weight="800" font-size="${size}" fill="#F4EFE4" filter="url(#lift)">${esc(t.value)}</text>`;
+  }).join("");
+
+  // Ribbon text: starts right after the crown, shrinks to fit before the tip.
+  const titleText = c.title.toUpperCase();
+  const titleSize = Math.min(34, Math.floor(305 / Math.max(1, titleText.length * 0.66)));
+  const hero = c.bigValue
+    ? `<text x="200" y="725" font-family="Manrope" font-weight="800" font-size="${c.bigValue.length > 3 ? 150 : 190}" fill="url(#ivory)" filter="url(#lift)">${esc(c.bigValue)}</text>
+       <text x="205" y="790" font-family="Manrope" font-weight="700" font-size="34" fill="#F4EFE4">${esc(c.bigLabel)}</text>
+       <text x="205" y="824" font-family="Manrope" font-weight="700" font-size="25" fill="#E2B85C" ${slant(205, 824)}>${esc(c.bigNote)}</text>`
+    : (() => {
+      // Two lines, so it stays clear of the cue ball and the pyramid.
+      const words = c.bigLabel.split(" ");
+      const half = Math.ceil(words.length / 2);
+      const [l1, l2] = [words.slice(0, half).join(" "), words.slice(half).join(" ")];
+      return `<text x="200" y="660" font-family="Manrope" font-weight="800" font-size="56" fill="#F4EFE4" filter="url(#lift)">${esc(l1)}</text>
+       <text x="200" y="728" font-family="Manrope" font-weight="800" font-size="56" fill="#F4EFE4" filter="url(#lift)">${esc(l2)}</text>
+       <text x="205" y="790" font-family="Manrope" font-weight="700" font-size="27" fill="#E2B85C" ${slant(205, 790)}>${esc(c.bigNote)}</text>`;
+    })();
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    <defs>
+      <linearGradient id="goldName" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#F3D38B"/><stop offset="1" stop-color="#C99A45"/>
+      </linearGradient>
+      <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#FFFFFF"/><stop offset="0.6" stop-color="#F1ECE0"/><stop offset="1" stop-color="#CFC7B4"/>
+      </linearGradient>
+      <filter id="lift" x="-10%" y="-20%" width="130%" height="150%">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="4"/>
+        <feOffset dx="0" dy="5" result="b"/>
+        <feComponentTransfer><feFuncA type="linear" slope="0.6"/></feComponentTransfer>
+        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+    <image href="${art}" x="0" y="0" width="${w}" height="${h}"/>
+    <text x="${w / 2}" y="500" font-family="Manrope" font-weight="700" font-size="${nameSize}" fill="url(#goldName)" text-anchor="middle">${esc(c.name)}</text>
+    ${hero}
+    ${balls}
+    ${tiles}
+    <text x="476" y="${1153 + titleSize * 0.36}" font-family="Manrope" font-weight="800" font-size="${titleSize}" fill="#2A1A05" ${slant(476, 1153)}>${esc(titleText)}</text>
+    <text x="${w / 2}" y="1236" font-family="Manrope" font-weight="500" font-size="26" letter-spacing="2" fill="#E2B85C" text-anchor="middle" ${slant(w / 2, 1236)}>${esc(c.rankPrefix)} <tspan font-weight="800" font-size="36" fill="#F0C964">${esc(c.rankNumber)}</tspan> ${esc(c.rankSuffix)}</text>
+  </svg>`;
+  return rasterize(svg, w, [extrabold, bold, medium]);
+}
+
+async function renderYearGeneric(c: YearCard): Promise<Uint8Array> {
+  const [extrabold, bold, medium] = await Promise.all([font("extrabold"), font("bold"), font("medium")]);
+  const w = 1080, h = 1350, cx = w / 2;
+  const tilePos = [[110, 930], [580, 930], [110, 1060], [580, 1060]];
+  const tiles = c.tiles.slice(0, 4).map((t, i) => {
+    const [x, y] = tilePos[i];
+    const size = t.value.length > 11 ? 38 : t.value.length > 8 ? 46 : 54;
+    return `<text x="${x}" y="${y - 50}" font-family="Manrope" font-weight="700" font-size="22" fill="#E9C46A">${esc(t.label)}</text>
+      <text x="${x}" y="${y + 8}" font-family="Manrope" font-weight="800" font-size="${size}" fill="#F4EFE4">${esc(t.value)}</text>`;
+  }).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    <defs>
+      <radialGradient id="bg" cx="0.5" cy="0.3" r="0.9"><stop offset="0" stop-color="#1D5A38"/><stop offset="1" stop-color="#03140B"/></radialGradient>
+      <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE7A3"/><stop offset="0.5" stop-color="#E2B85C"/><stop offset="1" stop-color="#A87A2C"/></linearGradient>
+    </defs>
+    <rect width="${w}" height="${h}" fill="url(#bg)"/>
+    <rect x="40" y="40" width="${w - 80}" height="${h - 80}" rx="36" fill="none" stroke="url(#gold)" stroke-width="3" stroke-opacity="0.8"/>
+    <text x="${cx}" y="150" font-family="Manrope" font-weight="800" font-size="46" letter-spacing="6" fill="#F4EFE4" text-anchor="middle">${esc(c.clubName.toUpperCase())}</text>
+    <text x="${cx}" y="235" font-family="Manrope" font-weight="700" font-size="30" letter-spacing="14" fill="url(#gold)" text-anchor="middle">${esc(L(c.lang, "МОЙ", "MENING"))}</text>
+    <text x="${cx}" y="420" font-family="Manrope" font-weight="800" font-size="200" fill="url(#gold)" text-anchor="middle">${c.year}</text>
+    <text x="${cx}" y="490" font-family="Manrope" font-weight="700" font-size="40" fill="url(#gold)" text-anchor="middle">${esc(c.name)}</text>
+    ${c.bigValue
+      ? `<text x="110" y="700" font-family="Manrope" font-weight="800" font-size="180" fill="#F4EFE4">${esc(c.bigValue)}</text>
+         <text x="114" y="760" font-family="Manrope" font-weight="700" font-size="34" fill="#F4EFE4">${esc(c.bigLabel)}</text>
+         <text x="114" y="800" font-family="Manrope" font-weight="700" font-size="26" fill="#E9C46A" ${slant(114, 800)}>${esc(c.bigNote)}</text>`
+      : `<text x="110" y="680" font-family="Manrope" font-weight="800" font-size="54" fill="#F4EFE4">${esc(c.bigLabel)}</text>
+         <text x="114" y="730" font-family="Manrope" font-weight="700" font-size="28" fill="#E9C46A" ${slant(114, 730)}>${esc(c.bigNote)}</text>`}
+    <line x1="110" y1="840" x2="${w - 110}" y2="840" stroke="#E9C46A" stroke-opacity="0.4"/>
+    ${tiles}
+    <rect x="${cx - 260}" y="1130" width="520" height="70" rx="12" fill="url(#gold)"/>
+    <text x="${cx}" y="1176" font-family="Manrope" font-weight="800" font-size="30" letter-spacing="2" fill="#2A1A05" text-anchor="middle">${esc(c.title.toUpperCase())}</text>
+    <text x="${cx}" y="1250" font-family="Manrope" font-weight="500" font-size="26" fill="#E9C46A" text-anchor="middle">${esc(c.rankPrefix)} <tspan font-weight="800">${esc(c.rankNumber)}</tspan> ${esc(c.rankSuffix)}</text>
+    <text x="${cx}" y="1300" font-family="Manrope" font-weight="500" font-size="20" fill="#F4EFE4" fill-opacity="0.5" text-anchor="middle">${esc(c.footer)}</text>
+  </svg>`;
+  return rasterize(svg, w, [extrabold, bold, medium]);
+}

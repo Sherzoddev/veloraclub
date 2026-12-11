@@ -298,7 +298,13 @@ const CLIENT_LABELS = {
   rival: { ru: "⚪ Найти соперника", uz: "⚪ Raqib topish" },
   clip: { ru: "🎬 Мои удары", uz: "🎬 Mening zarbalarim" },
   lang: { ru: "🌐 Язык", uz: "🌐 Til" },
+  year: { ru: "🎄 Мой 2026", uz: "🎄 Mening 2026" },
 } as const;
+
+// «Мой 2026»: the year-in-review card. Its button shows until the end of
+// January; the /year command keeps working after that.
+const YEAR_IN_REVIEW = 2026;
+const yearButtonOn = () => Date.now() < Date.UTC(YEAR_IN_REVIEW + 1, 1, 1);
 type ClientAction = keyof typeof CLIENT_LABELS;
 
 const clientLabel = (action: ClientAction, lang: Lang) => CLIENT_LABELS[action][lang];
@@ -341,6 +347,7 @@ const clientKeyboardFor = (lang: Lang, clubId?: string) => ({
   // (initData not delivered), unlike the persistent Menu Button set in
   // showMenu() via setChatMenuButton, which opens the account correctly.
   keyboard: [
+    ...(yearButtonOn() ? [[{ text: clientLabel("year", lang), style: "success" }]] : []),
     [{ text: clientLabel("tables", lang), style: "success" }, { text: clientLabel("book", lang), style: "primary" }],
     [{ text: clientLabel("rival", lang) }, { text: clientLabel("clip", lang) }],
     [{ text: clientLabel("bonus", lang) }, { text: clientLabel("me", lang) }],
@@ -472,10 +479,14 @@ async function send(token: string, chat_id: number, text: string, extra: Record<
 }
 
 // Bot API 10.3 buttons placed right inside a rich message.
-type RichButton = { text: string; data: string; style?: "success" | "primary" | "danger" };
+type RichButton = { text: string; data?: string; url?: string; style?: "success" | "primary" | "danger" };
 const richButtons = (...rows: RichButton[][]) => rows.map((row) =>
-  `<tg-button-row>${row.map((b) =>
-    `<tg-button type="callback_data"${b.style ? ` style="${b.style}"` : ""} data="${escAttr(b.data)}">${esc(b.text)}</tg-button>`).join("")}</tg-button-row>`).join("");
+  `<tg-button-row>${row.map((b) => {
+    const st = b.style ? ` style="${b.style}"` : "";
+    return b.url
+      ? `<tg-button type="url"${st} url="${escAttr(b.url)}">${esc(b.text)}</tg-button>`
+      : `<tg-button type="callback_data"${st} data="${escAttr(b.data ?? "noop")}">${esc(b.text)}</tg-button>`;
+  }).join("")}</tg-button-row>`).join("");
 const isHttpUrl = (u: unknown): u is string => typeof u === "string" && /^https?:\/\//i.test(u);
 // Telegram's animated full-screen effect, private chats only.
 const EFFECT_PARTY = "5046509860389126442"; // 🎉
@@ -1310,6 +1321,206 @@ async function clientBonus(sb: SupabaseClient, club: Club, token: string, chatId
     { text: clientLabel("me", lang), data: "wb:me" },
   ]));
   await sendRich(token, chatId, rich.join(""), lines.join("\n"), { reply_markup: clientKeyboardFor(lang, club.club_id) });
+}
+
+// --- «Мой 2026» ----------------------------------------------------------------
+
+const plural = (n: number, one: string, few: string, many: string) => {
+  const a = Math.abs(n) % 100, b = a % 10;
+  if (a > 10 && a < 20) return many;
+  if (b === 1) return one;
+  if (b >= 2 && b <= 4) return few;
+  return many;
+};
+const MONTHS_GEN_RU = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const MONTHS_UZ_FROM = ["yanvardan", "fevraldan", "martdan", "apreldan", "maydan", "iyundan", "iyuldan", "avgustdan", "sentabrdan", "oktabrdan", "noyabrdan", "dekabrdan"];
+const WEEKDAYS_PL_RU = ["", "по понедельникам", "по вторникам", "по средам", "по четвергам", "по пятницам", "по субботам", "по воскресеньям"];
+const WEEKDAYS_UZ_ON = ["", "dushanba kunlari", "seshanba kunlari", "chorshanba kunlari", "payshanba kunlari", "juma kunlari", "shanba kunlari", "yakshanba kunlari"];
+
+function spanLabel(seconds: number, lang: Lang) {
+  const m = Math.round(seconds / 60), h = Math.floor(m / 60), mm = m % 60;
+  if (h === 0) return L(lang, `${mm} мин`, `${mm} daq`);
+  return mm === 0 ? L(lang, `${h} ч`, `${h} soat`) : L(lang, `${h} ч ${mm} мин`, `${h} soat ${mm} daq`);
+}
+
+type YearData = {
+  name: string; card_token: string; member_since: string;
+  stats: { sessions: number; visits: number; seconds: number; longest_seconds: number };
+  favorite_table: { name: string; visits: number } | null;
+  favorite_weekday: number | null; latest_leave: string | null;
+  rank: number | null; players: number; friends: number;
+};
+
+/// Everything the card and the message say, worked out once.
+function yearStory(d: YearData, club: Club, lang: Lang) {
+  const tz = club.timezone || "Asia/Tashkent";
+  const played = Number(d.stats?.sessions ?? 0) > 0;
+  const hours = Number(d.stats?.seconds ?? 0) / 3600;
+  const latestHour = d.latest_leave
+    ? Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date(d.latest_leave)))
+    : -1;
+  const sessions = Number(d.stats?.sessions ?? 0);
+  const visits = Number(d.stats?.visits ?? 0);
+  const rank = Number(d.rank ?? 0), players = Number(d.players ?? 0);
+
+  let title: string, why: string;
+  if (!played) {
+    title = L(lang, `Новичок ${YEAR_IN_REVIEW}`, `Yangi o'yinchi ${YEAR_IN_REVIEW}`);
+    why = L(lang, "первая партия — впереди", "birinchi o'yin — oldinda");
+  } else if (rank === 1 && players >= 3) {
+    title = L(lang, "Король клуба", "Klub qiroli");
+    why = L(lang, "больше всех часов за столом", "stol ortida eng ko'p soat");
+  } else if (latestHour >= 1 && latestHour < 6) {
+    title = L(lang, "Ночной волк", "Tungi bo'ri");
+    why = L(lang, `уходил в ${hhmm(d.latest_leave!, tz)}`, `${hhmm(d.latest_leave!, tz)} da ketgan`);
+  } else if (Number(d.stats.longest_seconds) >= 4 * 3600) {
+    title = L(lang, "Марафонец", "Marafonchi");
+    why = L(lang, `${spanLabel(d.stats.longest_seconds, lang)} без перерыва`, `${spanLabel(d.stats.longest_seconds, lang)} tanaffussiz`);
+  } else if (d.favorite_table && sessions >= 4 && d.favorite_table.visits / sessions >= 0.6) {
+    title = L(lang, "Хозяин стола", "Stol egasi");
+    why = L(lang, `«${d.favorite_table.name}» — ваш стол`, `«${d.favorite_table.name}» — sizning stolingiz`);
+  } else if (visits >= 10) {
+    title = L(lang, "Завсегдатай", "Doimiy mehmon");
+    why = L(lang, `${visits} ${plural(visits, "вечер", "вечера", "вечеров")} в клубе`, `klubda ${visits} oqshom`);
+  } else if (d.favorite_weekday && d.favorite_weekday >= 5) {
+    title = L(lang, "Герой выходных", "Dam olish qahramoni");
+    why = L(lang, `чаще всего ${WEEKDAYS_PL_RU[d.favorite_weekday]}`, `ko'pincha ${WEEKDAYS_UZ_ON[d.favorite_weekday]}`);
+  } else {
+    title = L(lang, "Восходящая звезда", "Chiqayotgan yulduz");
+    why = L(lang, "лучшее — впереди", "eng yaxshisi — oldinda");
+  }
+
+  let bigValue = "", bigLabel = "", bigNote = "";
+  if (!played) {
+    bigLabel = L(lang, "Всё только начинается", "Hammasi endi boshlanmoqda");
+    bigNote = why;
+  } else if (hours < 1) {
+    const m = Math.max(1, Math.round(hours * 60));
+    bigValue = String(m);
+    bigLabel = L(lang, `${plural(m, "минута", "минуты", "минут")} за столом`, "daqiqa stol ortida");
+    bigNote = L(lang, "и это только начало", "bu hali boshlanishi");
+  } else {
+    const shown = hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10;
+    bigValue = String(shown).replace(".", ",");
+    const whole = Number.isInteger(shown) ? shown : 2; // "4,5 часа"
+    bigLabel = L(lang, `${plural(whole, "час", "часа", "часов")} за столом`, "soat stol ortida");
+    bigNote = hours >= 72 ? L(lang, `это больше ${Math.floor(hours / 24)} суток`, `bu ${Math.floor(hours / 24)} sutkadan ko'p`)
+      : hours >= 48 ? L(lang, "это больше двух суток", "bu ikki sutkadan ko'p")
+      : hours >= 24 ? L(lang, "это больше суток", "bu bir sutkadan ko'p")
+      : hours >= 12 ? L(lang, "это полсуток в игре", "bu yarim sutka o'yinda")
+      : hours >= 8 ? L(lang, "целый рабочий день за столом", "butun ish kuni stol ortida")
+      : L(lang, "и это только начало", "bu hali boshlanishi");
+  }
+
+  const ahead = L(lang, "впереди", "oldinda");
+  const tiles = [
+    { label: L(lang, "визитов", "tashriflar"), value: String(visits) },
+    { label: L(lang, "любимый стол", "sevimli stol"), value: d.favorite_table?.name ?? L(lang, "выбирайте", "tanlang") },
+    { label: L(lang, "самый поздний уход", "eng kech ketish"), value: d.latest_leave ? hhmm(d.latest_leave, tz) : ahead },
+    { label: L(lang, "самая долгая игра", "eng uzun o'yin"), value: played ? spanLabel(d.stats.longest_seconds, lang) : ahead },
+  ];
+
+  let rankPrefix: string, rankNumber: string, rankSuffix: string;
+  if (!played) {
+    const since = new Date(d.member_since);
+    const day = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, day: "numeric" }).format(since));
+    const mon = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "numeric" }).format(since)) - 1;
+    [rankPrefix, rankNumber, rankSuffix] = lang === "uz"
+      ? ["biz bilan", String(day), MONTHS_UZ_FROM[mon]]
+      : ["с нами с", String(day), MONTHS_GEN_RU[mon]];
+  } else if (rank === 1 && players >= 3) {
+    [rankPrefix, rankNumber, rankSuffix] = lang === "uz"
+      ? ["", String(players), "o'yinchi ichida eng zo'ri"]
+      : ["лучший из", String(players), plural(players, "игрока", "игроков", "игроков") + " клуба"];
+  } else if (rank > 0 && players > 0 && rank / players <= 0.5) {
+    const pct = Math.max(1, Math.ceil((rank / players) * 100));
+    [rankPrefix, rankNumber, rankSuffix] = lang === "uz"
+      ? ["klubning eng faol", `${pct}%`, "o'yinchilari qatorida"]
+      : ["в топ", `${pct}%`, "игроков клуба"];
+  } else {
+    [rankPrefix, rankNumber, rankSuffix] = lang === "uz"
+      ? ["klubning", String(Math.max(players, 1)), "o'yinchisidan biri"]
+      : ["один из", String(Math.max(players, 1)), plural(Math.max(players, 1), "игрока", "игроков", "игроков") + " клуба"];
+  }
+
+  return { played, hours, title, why, bigValue, bigLabel, bigNote, tiles, rankPrefix, rankNumber, rankSuffix };
+}
+
+async function clientYear(sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, lang: Lang) {
+  const [{ data }, { data: bot }] = await Promise.all([
+    sb.rpc("bot_year_wrapped", { p_club_id: club.club_id, p_tg_id: tgId, p_year: YEAR_IN_REVIEW }),
+    sb.from("club_bots").select("bot_username").eq("club_id", club.club_id).eq("active", true).limit(1).maybeSingle(),
+  ]);
+  if (!data?.ok) {
+    return void send(token, chatId, L(lang,
+      "Чтобы увидеть свой год в клубе, сначала заведите карту — отправьте номер кнопкой ниже.",
+      "Klubdagi yilingizni ko'rish uchun avval karta oching — raqamingizni quyidagi tugma bilan yuboring."),
+      { reply_markup: contactKeyboardFor(lang) });
+  }
+  const d = data as YearData;
+  const st = yearStory(d, club, lang);
+  const username = String(bot?.bot_username ?? "");
+  const name = String(d.name ?? "").trim() || L(lang, "Игрок клуба", "Klub o'yinchisi");
+
+  const png = await (await imaging()).renderYearCard({
+    clubName: club.club_name, year: YEAR_IN_REVIEW, name,
+    bigValue: st.bigValue, bigLabel: st.bigLabel, bigNote: st.bigNote,
+    tiles: st.tiles, title: st.title,
+    rankPrefix: st.rankPrefix, rankNumber: st.rankNumber, rankSuffix: st.rankSuffix,
+    footer: username ? `@${username}` : club.club_name, lang,
+  });
+
+  const link = username ? `https://t.me/${username}?start=ref_${d.card_token}` : "";
+  const brag = st.played
+    ? L(lang,
+        `Мой ${YEAR_IN_REVIEW} в ${club.club_name}: ${st.bigValue} ${st.bigLabel}, звание «${st.title}» 🎱 А какой твой год?`,
+        `Mening ${YEAR_IN_REVIEW}-yilim ${club.club_name}da: ${st.bigValue} ${st.bigLabel}, unvon «${st.title}» 🎱 Seniki qanday?`)
+    : L(lang, `Играю в ${club.club_name} 🎱 Присоединяйся!`, `${club.club_name}da o'ynayman 🎱 Qo'shil!`);
+  const share = link ? `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(brag)}` : "";
+
+  const tz = club.timezone || "Asia/Tashkent";
+  const row = (k: string, v: string) => `<tr><td>${k}</td><td align="right"><b>${v}</b></td></tr>`;
+  const rows = st.played
+    ? [
+      row(`⏱ ${L(lang, "За столом", "Stol ortida")}`, esc(spanLabel(Number(d.stats.seconds), lang))),
+      row(`📅 ${L(lang, "Визитов", "Tashriflar")}`, String(d.stats.visits)),
+      row(`🎱 ${L(lang, "Любимый стол", "Sevimli stol")}`, esc(d.favorite_table?.name ?? "—")),
+      row(`🌙 ${L(lang, "Самый поздний уход", "Eng kech ketish")}`, d.latest_leave ? hhmm(d.latest_leave, tz) : "—"),
+      row(`⏳ ${L(lang, "Самая долгая игра", "Eng uzun o'yin")}`, esc(spanLabel(Number(d.stats.longest_seconds), lang))),
+      ...(d.favorite_weekday ? [row(`🗓 ${L(lang, "Чаще всего", "Ko'pincha")}`, lang === "uz" ? WEEKDAYS_UZ_ON[d.favorite_weekday] : WEEKDAYS_PL_RU[d.favorite_weekday])] : []),
+      ...(Number(d.friends) > 0 ? [row(`🤝 ${L(lang, "Привели друзей", "Taklif qilingan do'stlar")}`, String(d.friends))] : []),
+    ].join("")
+    : "";
+  const html =
+    `<figure><img src="tg://photo?id=year"/></figure>` +
+    `<h2>🎄 ${L(lang, `Мой ${YEAR_IN_REVIEW} в ${esc(club.club_name)}`, `Mening ${YEAR_IN_REVIEW}-yilim — ${esc(club.club_name)}`)}</h2>` +
+    (st.played
+      ? `<table bordered striped>${rows}</table>` +
+        `<blockquote>👑 <b>${esc(st.title)}</b> — ${esc(st.why)}</blockquote>` +
+        `<p><i>${L(lang,
+          "Считаются игры, где вы показали карту на кассе.",
+          "Kassada karta ko'rsatilgan o'yinlar hisoblanadi.")}</i></p>`
+      : `<p>${L(lang,
+          "В этом году мы ещё не видели вашу карту на кассе. Покажите её в следующий раз — и в вашем итоге года появятся часы, любимый стол и звание 👑",
+          "Bu yil kassada kartangizni hali ko'rmadik. Keyingi safar ko'rsating — yil yakunida soatlar, sevimli stol va unvon paydo bo'ladi 👑")}</p>`) +
+    richButtons(
+      ...(share ? [[{ text: L(lang, "📨 Поделиться с другом", "📨 Do'st bilan ulashish"), url: share, style: "success" as const }]] : []),
+      [{ text: clientLabel("book", lang), data: "wb:book", style: "primary" as const },
+        ...(st.played ? [] : [{ text: clientLabel("me", lang), data: "wb:me" }])],
+    );
+
+  const caption = st.played
+    ? L(lang,
+        `🎄 <b>Мой ${YEAR_IN_REVIEW} в ${esc(club.club_name)}</b>\n${esc(st.bigValue)} ${esc(st.bigLabel)} · 👑 ${esc(st.title)}`,
+        `🎄 <b>Mening ${YEAR_IN_REVIEW}-yilim</b>\n${esc(st.bigValue)} ${esc(st.bigLabel)} · 👑 ${esc(st.title)}`)
+    : L(lang, `🎄 <b>Мой ${YEAR_IN_REVIEW} в ${esc(club.club_name)}</b>`, `🎄 <b>Mening ${YEAR_IN_REVIEW}-yilim</b>`);
+  await sendRichWithPhoto(token, chatId, html, "year", png,
+    () => sendPhotoBytes(token, chatId, png, {
+      caption,
+      reply_markup: share
+        ? { inline_keyboard: [[{ text: L(lang, "📨 Поделиться с другом", "📨 Do'st bilan ulashish"), url: share }]] }
+        : clientKeyboardFor(lang, club.club_id),
+    }));
 }
 
 async function clientReferral(sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, lang: Lang) {
@@ -2350,6 +2561,7 @@ async function showMenu(
       [{ text: clientLabel("tables", lang), data: "wb:tables", style: "success" },
         { text: clientLabel("book", lang), data: "wb:book", style: "primary" }],
       [{ text: clientLabel("bonus", lang), data: "wb:bonus" }, { text: clientLabel("clip", lang), data: "wb:clip" }],
+      ...(yearButtonOn() ? [[{ text: clientLabel("year", lang), data: "wb:year", style: "success" as const }]] : []),
     ) +
     `<footer>${L(lang, "Всё то же — на клавиатуре ниже 👇", "Hammasi — quyidagi tugmalarda 👇")}</footer>`;
   await sendRich(token, chatId, rich, text, { reply_markup: keyboard });
@@ -2359,6 +2571,7 @@ async function handleText(
   sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, role: string, text: string,
   lang: Lang, firstName: string, replyTo: any = null, isEdit = false,
 ) {
+  if (/^\/year(@\w+)?$/.test(text)) return void clientYear(sb, club, token, chatId, tgId, lang);
   if (text.startsWith("/start") || text === "/menu") {
     // Clearing pending state doesn't affect the menu reply -- run it
     // alongside instead of making the user wait an extra round trip.
@@ -2419,6 +2632,7 @@ async function handleText(
       case "lang": return void showLangPicker(token, chatId, lang);
       case "rival": return void showMatchBoard(sb, club, token, chatId, tgId, lang);
       case "clip": return void clientClipStart(sb, club, token, chatId, tgId, lang);
+      case "year": return void clientYear(sb, club, token, chatId, tgId, lang);
       case "me": {
         const { data } = await sb.rpc("bot_player_card", { p_club_id: club.club_id, p_tg_id: tgId });
         if (!data?.ok) {
@@ -2966,7 +3180,7 @@ app.post("/club-bot", async (req, res) => {
         return res.send("ok");
       }
       // Buttons inside rich messages: same as tapping that keyboard button.
-      if (/^wb:(bonus|me|clip|rival|invite)$/.test(data)) {
+      if (/^wb:(bonus|me|clip|rival|invite|year)$/.test(data)) {
         const label = clientLabel(data.slice(3) as ClientAction, lang);
         await handleText(sb, c, token, chatId, tgId, userRole, label, lang, firstName);
         return res.send("ok");
