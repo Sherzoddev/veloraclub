@@ -315,7 +315,7 @@ const clientKeyboardFor = (lang: Lang, clubId?: string) => ({
   // (initData not delivered), unlike the persistent Menu Button set in
   // showMenu() via setChatMenuButton, which opens the account correctly.
   keyboard: [
-    [{ text: clientLabel("tables", lang) }, { text: clientLabel("book", lang) }],
+    [{ text: clientLabel("tables", lang), style: "success" }, { text: clientLabel("book", lang), style: "primary" }],
     [{ text: clientLabel("rival", lang) }, { text: clientLabel("clip", lang) }],
     [{ text: clientLabel("bonus", lang) }, { text: clientLabel("me", lang) }],
     [{ text: clientLabel("invite", lang) }, { text: clientLabel("lang", lang) }],
@@ -332,11 +332,38 @@ const contactKeyboardFor = (lang: Lang) => ({
 const menuFor = (role: string, lang: Lang) =>
   role === "ADMIN" ? adminKeyboard : clientKeyboardFor(lang);
 
+// Bot API 9.4 button colours: "✅ …" buttons turn green, "❌ …" red, unless
+// a button already picks its own style. Old Telegram apps just ignore it.
+type StyledButton = { text?: unknown; style?: string };
+function buttonStyleFor(text: string): string | undefined {
+  if (text.startsWith("✅")) return "success";
+  if (text.startsWith("❌") || text.startsWith("🗑") || text.startsWith("🚫")) return "danger";
+  return undefined;
+}
+function decorateMarkup<T>(markup: T): T {
+  const m = markup as { inline_keyboard?: unknown; keyboard?: unknown } | null;
+  if (!m || typeof m !== "object") return markup;
+  const rows = (m.inline_keyboard ?? m.keyboard) as unknown;
+  if (!Array.isArray(rows)) return markup;
+  const styled = rows.map((row) => Array.isArray(row)
+    ? row.map((b: StyledButton | string) => {
+      if (!b || typeof b !== "object" || b.style || typeof b.text !== "string") return b;
+      const style = buttonStyleFor(b.text);
+      return style ? { ...b, style } : b;
+    })
+    : row);
+  return { ...m, [m.inline_keyboard ? "inline_keyboard" : "keyboard"]: styled } as T;
+}
+
 async function tg(token: string, method: string, body: unknown) {
+  const b = body as { reply_markup?: unknown } | null;
+  const payload = b && typeof b === "object" && b.reply_markup
+    ? { ...b, reply_markup: decorateMarkup(b.reply_markup) }
+    : body;
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) console.error(method, await res.text());
   return res;
@@ -344,6 +371,31 @@ async function tg(token: string, method: string, body: unknown) {
 
 const send = (token: string, chat_id: number, text: string, extra: Record<string, unknown> = {}) =>
   tg(token, "sendMessage", { chat_id, text, parse_mode: "HTML", ...extra });
+
+// Bot API 10.1 rich message (headings, tables, quotes, collapsible blocks).
+// If Telegram refuses it for any reason, the client still gets the classic
+// message -- a fancier layout must never cost a reply.
+async function sendRich(
+  token: string, chat_id: number, html: string, fallback: string, extra: Record<string, unknown> = {},
+) {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendRichMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id,
+        rich_message: { html, skip_entity_detection: true },
+        ...extra,
+        ...(extra.reply_markup ? { reply_markup: decorateMarkup(extra.reply_markup) } : {}),
+      }),
+    });
+    if (res.ok) return res;
+    console.error("sendRichMessage", await res.text());
+  } catch (error) {
+    console.error("sendRichMessage", error);
+  }
+  return send(token, chat_id, fallback, extra);
+}
 
 // Mandatory before anything else works: a fresh chat_id/telegram_id gets no
 // menu, no booking, nothing -- just this prompt -- until they tap "Roziman".
@@ -399,7 +451,7 @@ async function sendPhotoBytes(
     form.append("caption", opts.caption);
     form.append("parse_mode", "HTML");
   }
-  if (opts.reply_markup) form.append("reply_markup", JSON.stringify(opts.reply_markup));
+  if (opts.reply_markup) form.append("reply_markup", JSON.stringify(decorateMarkup(opts.reply_markup)));
   form.append("photo", new Blob([bytes], { type: "image/png" }), "image.png");
   const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, { method: "POST", body: form });
   if (!res.ok) console.error("sendPhoto", await res.text());
@@ -865,8 +917,24 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
     return `🔴 ${icon} <b>${r.name}</b> — ${played}`;
   }).join("\n");
 
-  await send(
-    token, chatId,
+  const tableRows = all.map((r) => {
+    const icon = r.family === "BILLIARD" ? "⚪" : "🎮";
+    const state = r.is_free
+      ? `🟢 ${L(lang, "свободен", "bo'sh")}`
+      : `🔴 ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`;
+    const price = `${money(Number(r.price_per_hour ?? 0))} ${esc(club.currency_suffix)}`;
+    return `<tr><td>${icon} <b>${esc(r.name)}</b></td><td>${state}</td><td align="right">${price}</td></tr>`;
+  }).join("");
+  const rich =
+    `<h2>🎮 ${L(lang, "Столы клуба", "Klub joylari")}</h2>` +
+    `<p>${L(lang, "Свободно", "Bo'sh")} <mark><b>${freeCount}</b> ${L(lang, "из", "/")} ${all.length}</mark></p>` +
+    `<table bordered striped><tr><th>${L(lang, "Стол", "Joy")}</th><th>${L(lang, "Сейчас", "Hozir")}</th>` +
+    `<th>${L(lang, "Цена/час", "Narx/soat")}</th></tr>${tableRows}</table>` +
+    (freeCount > 0
+      ? `<blockquote>${L(lang, "Хотите занять стол? Нажмите «📅 Забронировать» 👇", "Joy band qilmoqchimisiz? «📅 Band qilish» tugmasini bosing 👇")}</blockquote>`
+      : "");
+  await sendRich(
+    token, chatId, rich,
     `🎮 <b>${L(lang, "Столы клуба", "Klub joylari")}</b> · ${L(lang, "свободно", "bo'sh")} ${freeCount}/${all.length}\n${DIVIDER}\n${text}`,
     { reply_markup: clientKeyboardFor(lang, club.club_id) },
   );
@@ -1002,7 +1070,61 @@ async function clientBonus(sb: SupabaseClient, club: Club, token: string, chatId
     });
   }
 
-  await send(token, chatId, lines.join("\n"), { reply_markup: clientKeyboardFor(lang, club.club_id) });
+  const tz = club.timezone || "Asia/Tashkent";
+  const untilLabel = (iso: string) => new Date(new Date(iso).getTime() - 60_000)
+    .toLocaleDateString("ru-RU", { timeZone: tz, day: "2-digit", month: "2-digit" });
+  const row = (k: string, v: string) => `<tr><td>${k}</td><td align="right">${v}</td></tr>`;
+  const info = [
+    row(`🏅 ${L(lang, "Уровень", "Daraja")}`, `<b>${esc(data.tier)}</b>`),
+    row(`💸 ${L(lang, "Кешбэк", "Keshbek")}`, `${data.earn_percent}%`),
+    ...(Number(data.discount_percent ?? 0) > 0 ? [row(`🏷 ${L(lang, "Скидка", "Chegirma")}`, `${data.discount_percent}%`)] : []),
+    row(`🪙 ${L(lang, "Бонусы", "Bonuslar")}`, `<b>${money(Number(data.bonus_points ?? 0))}</b>`),
+    ...(Number(data.balance ?? 0) > 0 ? [row(`💰 ${L(lang, "На счету", "Hisobda")}`, `${money(Number(data.balance))} ${esc(cur)}`)] : []),
+    ...(Number(data.debt ?? 0) > 0 ? [row(`📄 ${L(lang, "Долг", "Qarz")}`, `${money(Number(data.debt))} ${esc(cur)}`)] : []),
+    row(`📅 ${L(lang, "Визитов", "Tashriflar")}`, String(data.visits ?? 0)),
+  ].join("");
+  const rich: string[] = [
+    `<h2>🎁 ${esc(data.name)}</h2>`,
+    `<table bordered striped>${info}</table>`,
+  ];
+  if (data.next_tier) {
+    rich.push(`<p>✨ ${L(lang, "До уровня", "Darajagacha")} «${esc(data.next_tier)}»: <mark><b>${money(Number(data.to_next ?? 0))} ${esc(cur)}</b></mark></p>`);
+  }
+  if (promo && (promo.enabled || coupon)) {
+    const needed = Number(promo.needed ?? 6);
+    const got = Math.min(needed, Number(promo.visits ?? 0));
+    const hh = (h: unknown) => String(h ?? "").padStart(2, "0");
+    const title = `<h3>🎱 ${L(lang, `${needed} визитов = 1 час бесплатно`, `${needed} tashrif = 1 soat bepul`)}</h3>`;
+    if (coupon) {
+      rich.push(title, `<blockquote>🎟 ${L(lang, "Ваш купон", "Kuponingiz")}: <code>${esc(coupon.code)}</code> — <b>${L(lang, "1 час бесплатно", "1 soat bepul")}</b><br>` +
+        `🕚 ${hh(coupon.hour_from)}:00–${hh(coupon.hour_to)}:00 · ⏳ ${L(lang, `до ${untilLabel(coupon.expires_at)}`, `${untilLabel(coupon.expires_at)} gacha`)}` +
+        `<cite>${L(lang, "Покажите это сообщение на кассе 😉", "Kassada ushbu xabarni ko'rsating 😉")}</cite></blockquote>`);
+    } else {
+      const checks = Array.from({ length: needed }, (_, i) =>
+        `<li><input type="checkbox"${i < got ? " checked" : ""}>${L(lang, "Визит", "Tashrif")} ${i + 1}</li>`).join("");
+      rich.push(title, `<details><summary>${"●".repeat(got)}${"○".repeat(Math.max(0, needed - got))} <b>${got}/${needed}</b> — ` +
+        `${L(lang, `ещё ${needed - got} и час бесплатно 🎁`, `yana ${needed - got} ta va 1 soat bepul 🎁`)}</summary><ul>${checks}</ul></details>`);
+    }
+  }
+  for (const d of discountCodes ?? []) {
+    rich.push(`<blockquote>🎰 <b>${L(lang, `Скидка ${d.percent}% на время игры`, `O'yin vaqtiga ${d.percent}% chegirma`)}</b><br>` +
+      `🎟 ${L(lang, "Код", "Kod")}: <code>${esc(d.code)}</code> · ⏳ ${L(lang, `до ${untilLabel(d.expires_at)}`, `${untilLabel(d.expires_at)} gacha`)}` +
+      `<cite>${L(lang, "Назовите код кассиру перед оплатой", "To'lovdan oldin kodni kassirga ayting")}</cite></blockquote>`);
+  }
+  if (tiers?.length) {
+    const rankIcons = ["🥉", "🥈", "🥇", "💎", "👑"];
+    const tierRows = tiers.map((t, i) => {
+      const mine = t.name === data.tier;
+      const name = `${rankIcons[i] ?? "⭐"} ${mine ? "<b>" : ""}${esc(t.name)}${mine ? " ⬅️</b>" : ""}`;
+      const disc = Number(t.discount_percent ?? 0) > 0 ? ` +${t.discount_percent}%` : "";
+      return `<tr><td>${name}</td><td align="right">${money(Number(t.min_total_spent ?? 0))}</td><td align="right">${t.earn_percent}%${disc}</td></tr>`;
+    }).join("");
+    rich.push(`<details><summary>📊 ${L(lang, "Уровни клуба", "Klub darajalari")}</summary>` +
+      `<table bordered striped compact><tr><th>${L(lang, "Уровень", "Daraja")}</th><th>${L(lang, "от", "dan")}, ${esc(cur)}</th>` +
+      `<th>${L(lang, "кешбэк", "keshbek")}</th></tr>${tierRows}</table></details>`);
+  }
+
+  await sendRich(token, chatId, rich.join(""), lines.join("\n"), { reply_markup: clientKeyboardFor(lang, club.club_id) });
 }
 
 async function clientReferral(sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, lang: Lang) {
@@ -1889,7 +2011,23 @@ async function showMenu(
       `👤  Kartangizni ochish\n\n` +
       `Quyidagi tugmalardan birini tanlang 👇`);
   const keyboard = clientKeyboardFor(lang, club.club_id);
-  await send(token, chatId, text, { reply_markup: keyboard });
+  const items = lang === "uz"
+    ? ["🎮 <b>Bo'sh joylar</b> — hozir egallash mumkin bo'lganlari",
+      "📅 <b>Bron</b> — kerakli vaqtga joy",
+      "⚪ <b>Raqib</b> — kim bilan o'ynashni topish",
+      "🎬 <b>Zarbalarim</b> — kameradan o'yiningiz videosi",
+      "🎁 <b>Bonuslar</b> — keshbek, daraja va sovg'alar"]
+    : ["🎮 <b>Свободные столы</b> — что можно занять прямо сейчас",
+      "📅 <b>Бронь</b> — стол на нужное время",
+      "⚪ <b>Соперник</b> — найти, с кем сыграть",
+      "🎬 <b>Мои удары</b> — видео вашей игры с камеры",
+      "🎁 <b>Бонусы</b> — кешбэк, уровень и подарки"];
+  const rich =
+    `<h1>✨ ${esc(club.club_name)}</h1>` +
+    `<p>👋 ${L(lang, "Привет", "Salom")}, <b>${esc(firstName)}</b>!</p>` +
+    `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>` +
+    `<blockquote>${L(lang, "Выбирайте на клавиатуре ниже 👇", "Quyidagi tugmalardan birini tanlang 👇")}</blockquote>`;
+  await sendRich(token, chatId, rich, text, { reply_markup: keyboard });
 }
 
 async function handleText(
