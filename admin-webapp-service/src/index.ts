@@ -80,7 +80,7 @@ async function uploadPhoto(clubId: string, prefix: string, dataUrl: string): Pro
 // The Mini App itself is served from Railway (velora-club-miniapp); this
 // service only answers POST actions. A GET here only ever happens from a
 // stray link, so just send it to the real page.
-const ADMIN_WEB_URL = "https://velora-club-miniapp-production.up.railway.app/admin";
+const ADMIN_WEB_URL = "https://sherzoddev.github.io/veloraclub/admin/";
 
 const app = express();
 app.use(express.json({ limit: "2mb" }));

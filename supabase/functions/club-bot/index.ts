@@ -208,11 +208,11 @@ const adminKeyboard = {
   is_persistent: true,
 };
 
-const MINI_APP_URL = "https://velora-club-miniapp-production.up.railway.app/";
+const MINI_APP_URL = "https://sherzoddev.github.io/veloraclub/";
 // A wholly separate Mini App (its own edge function, its own auth check by
 // ADMIN role) — never the client one, so a bug in the client app can't leak
 // into admin tooling and vice versa.
-const ADMIN_APP_URL = "https://velora-club-miniapp-production.up.railway.app/admin";
+const ADMIN_APP_URL = "https://sherzoddev.github.io/veloraclub/admin/";
 
 const clientKeyboardFor = (lang: Lang, clubId?: string) => ({
   keyboard: [

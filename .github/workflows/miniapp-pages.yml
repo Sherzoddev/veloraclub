@@ -1,0 +1,55 @@
+# The client Mini App (miniapp/client-webapp.html) and the admin Mini App
+# (miniapp/admin.html) on GitHub Pages: free, always on, correct text/html.
+# (Railway stopped the old host; Supabase serves function HTML as text/plain.)
+#
+#   https://sherzoddev.github.io/veloraclub/        - client Mini App (?c=<club_id>)
+#   https://sherzoddev.github.io/veloraclub/admin/  - admin Mini App
+#
+# One-time setting: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
+name: Mini App on GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'miniapp/**'
+      - '.github/workflows/miniapp-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the site
+        run: |
+          mkdir -p _site/admin
+          cp -r miniapp/assets _site/assets
+          # The pages live under /veloraclub/, so "/assets/..." becomes relative.
+          sed "s#/assets/#./assets/#g" miniapp/client-webapp.html > _site/index.html
+          sed "s#/assets/#../assets/#g" miniapp/admin.html > _site/admin/index.html
+          touch _site/.nojekyll
+          if grep -q "'/assets/\|\"/assets/\|(/assets/" _site/index.html _site/admin/index.html; then
+            echo "::error::an absolute /assets/ path is left"; exit 1
+          fi
+          find _site -type f | sort
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
