@@ -20,7 +20,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const NOTIFY_KEY = "p7oc8zbhdskjopwb4n6ntxkbvgsu64y0at3w";
-const MINI_APP_URL = "https://velora-club-miniapp-production.up.railway.app/";
+const MINI_APP_URL = "https://sherzoddev.github.io/veloraclub/";
 
 const sb = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 

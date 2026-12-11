@@ -7,8 +7,8 @@ const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 // calls this function only for POST actions) — a static redirect avoids
 // depending on a bundled HTML file, whose absence would crash the whole
 // module at cold start and take POST down with it.
-const MINI_APP_URL = "https://velora-club-miniapp-production.up.railway.app/";
-const ADMIN_APP_URL = "https://velora-club-miniapp-production.up.railway.app/admin";
+const MINI_APP_URL = "https://sherzoddev.github.io/veloraclub/";
+const ADMIN_APP_URL = "https://sherzoddev.github.io/veloraclub/admin/";
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const db = (): SupabaseClient => createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 const client = db();

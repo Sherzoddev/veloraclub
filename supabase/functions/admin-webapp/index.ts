@@ -67,7 +67,7 @@ async function sendTelegram(token: string, chatId: number, text: string, extra: 
 }
 
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const CLIENT_APP_URL = "https://velora-club-miniapp-production.up.railway.app/";
+const CLIENT_APP_URL = "https://sherzoddev.github.io/veloraclub/";
 
 function dayLabel(iso: string, zone: string) {
   return new Intl.DateTimeFormat("ru-RU", { timeZone: zone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
@@ -160,7 +160,7 @@ async function sendTelegramDocument(token: string, chatId: number, filename: str
 // functions gateway rewrites an HTML response to text/plain with a
 // locked-down CSP, which makes Telegram show raw source instead of
 // rendering a WebApp. A redirect avoids that entirely.
-const ADMIN_WEB_URL = "https://velora-club-miniapp-production.up.railway.app/admin";
+const ADMIN_WEB_URL = "https://sherzoddev.github.io/veloraclub/admin/";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
