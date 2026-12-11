@@ -369,14 +369,85 @@ async function tg(token: string, method: string, body: unknown) {
   return res;
 }
 
-const send = (token: string, chat_id: number, text: string, extra: Record<string, unknown> = {}) =>
+const sendClassic = (token: string, chat_id: number, text: string, extra: Record<string, unknown> = {}) =>
   tg(token, "sendMessage", { chat_id, text, parse_mode: "HTML", ...extra });
+
+const escAttr = (s: unknown) => String(s ?? "")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// Inline-keyboard buttons as Bot API 10.3 buttons inside a rich message.
+// null = keep the classic message (unknown button kind, or a chat push whose
+// buttons must stay in reply_markup: chatTargetOfReply reads them there).
+function richButtonsFromKeyboard(markup: unknown): string | null {
+  const rows = (markup as { inline_keyboard?: unknown })?.inline_keyboard;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const out: string[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row)) return null;
+    const cells: string[] = [];
+    for (const b of row as Array<Record<string, any>>) {
+      const text = String(b?.text ?? "");
+      const style = b?.style ?? buttonStyleFor(text);
+      const st = style ? ` style="${escAttr(style)}"` : "";
+      if (typeof b?.callback_data === "string") {
+        if (/^(chatc$|chatreply:|mtr:)/.test(b.callback_data)) return null;
+        cells.push(`<tg-button type="callback_data"${st} data="${escAttr(b.callback_data)}">${esc(text)}</tg-button>`);
+      } else if (typeof b?.url === "string") {
+        cells.push(`<tg-button type="url"${st} url="${escAttr(b.url)}">${esc(text)}</tg-button>`);
+      } else if (typeof b?.web_app?.url === "string") {
+        cells.push(`<tg-button type="web_app"${st} url="${escAttr(b.web_app.url)}">${esc(text)}</tg-button>`);
+      } else if (typeof b?.copy_text?.text === "string") {
+        cells.push(`<tg-button type="copy_text"${st} text="${escAttr(b.copy_text.text)}">${esc(text)}</tg-button>`);
+      } else {
+        return null;
+      }
+    }
+    out.push(`<tg-button-row>${cells.join("")}</tg-button-row>`);
+  }
+  return out.join("");
+}
+
+// Classic Telegram-HTML text -> rich HTML: a bold first line becomes the
+// heading, the dashed divider a rule, "• " lines a list, the rest paragraphs.
+function richBodyFromText(text: string): string {
+  const lines = text.split("\n");
+  let head = "";
+  if (lines.length > 1 && lines[0].includes("<b>") && lines[0].length <= 120) {
+    head = `<h3>${lines.shift()!.replace(/<\/?b>/g, "")}</h3>`;
+    while (lines.length && (lines[0].trim() === "" || lines[0] === DIVIDER)) lines.shift();
+  }
+  const blocks: string[] = [];
+  let cur: string[] = [];
+  const flush = () => {
+    if (!cur.length) return;
+    blocks.push(cur.every((l) => l.startsWith("• "))
+      ? `<ul>${cur.map((l) => `<li>${l.slice(2)}</li>`).join("")}</ul>`
+      : `<p>${cur.join("<br>")}</p>`);
+    cur = [];
+  };
+  for (const line of lines) {
+    if (line === DIVIDER) { flush(); blocks.push("<hr/>"); continue; }
+    if (line.trim() === "") { flush(); continue; }
+    cur.push(line);
+  }
+  flush();
+  return head + blocks.join("");
+}
+
+// Every message with inline buttons goes out in the new look (rich message
+// with the buttons inside it); anything else, or a refusal, stays classic.
+async function send(token: string, chat_id: number, text: string, extra: Record<string, unknown> = {}) {
+  const buttons = richButtonsFromKeyboard(extra.reply_markup);
+  if (!buttons) return sendClassic(token, chat_id, text, extra);
+  const { reply_markup: _markup, parse_mode: _mode, ...rest } = extra;
+  return sendRich(token, chat_id, richBodyFromText(text) + buttons, text, rest, extra, false);
+}
 
 // Bot API 10.3 buttons placed right inside a rich message.
 type RichButton = { text: string; data: string; style?: "success" | "primary" | "danger" };
 const richButtons = (...rows: RichButton[][]) => rows.map((row) =>
   `<tg-button-row>${row.map((b) =>
-    `<tg-button type="callback_data"${b.style ? ` style="${b.style}"` : ""} data="${esc(b.data)}">${esc(b.text)}</tg-button>`).join("")}</tg-button-row>`).join("");
+    `<tg-button type="callback_data"${b.style ? ` style="${b.style}"` : ""} data="${escAttr(b.data)}">${esc(b.text)}</tg-button>`).join("")}</tg-button-row>`).join("");
 const isHttpUrl = (u: unknown): u is string => typeof u === "string" && /^https?:\/\//i.test(u);
 // Telegram's animated full-screen effect, private chats only.
 const EFFECT_PARTY = "5046509860389126442"; // 🎉
@@ -413,7 +484,7 @@ async function sendRichWithPhoto(
 // message -- a fancier layout must never cost a reply.
 async function sendRich(
   token: string, chat_id: number, html: string, fallback: string, extra: Record<string, unknown> = {},
-  fallbackExtra: Record<string, unknown> = extra,
+  fallbackExtra: Record<string, unknown> = extra, skipEntities = true,
 ) {
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendRichMessage`, {
@@ -421,7 +492,7 @@ async function sendRich(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         chat_id,
-        rich_message: { html, skip_entity_detection: true },
+        rich_message: { html, skip_entity_detection: skipEntities },
         ...extra,
         ...(extra.reply_markup ? { reply_markup: decorateMarkup(extra.reply_markup) } : {}),
       }),
@@ -431,7 +502,7 @@ async function sendRich(
   } catch (error) {
     console.error("sendRichMessage", error);
   }
-  return send(token, chat_id, fallback, fallbackExtra);
+  return sendClassic(token, chat_id, fallback, fallbackExtra);
 }
 
 // Mandatory before anything else works: a fresh chat_id/telegram_id gets no
@@ -992,6 +1063,31 @@ function clipReply(reason: string | undefined, ok: boolean, lang: Lang): string 
     case "LIMIT": return L(lang, "Слишком много запросов. Попробуйте через час.", "So'rovlar juda ko'p. Bir soatdan keyin urinib ko'ring.");
     default: return L(lang, "Эта функция сейчас недоступна.", "Bu imkoniyat hozir mavjud emas.");
   }
+}
+
+async function requestClip(
+  sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number,
+  resourceId: string, moment: Date, lang: Lang,
+) {
+  const { data: made, error: clipError } = await sb.rpc("bot_clip_request", {
+    p_club_id: club.club_id, p_tg_id: tgId, p_resource_id: resourceId, p_moment: moment.toISOString(),
+  });
+  if (clipError) console.error("clip request", clipError);
+  if (made?.ok) await setPending(sb, club.club_id, tgId, null);
+  await sendClassic(token, chatId, clipError ? L(lang, "Не получилось — попробуйте ещё раз.", "Bo'lmadi — yana urinib ko'ring.") : clipReply(made?.reason, Boolean(made?.ok), lang), {
+    reply_markup: clientKeyboardFor(lang, club.club_id),
+  });
+}
+
+// "Today"/"yesterday" as y-m-d in the club's zone; only these two can still
+// have a recording (it is kept 24 hours).
+function clipDayOk(club: Club, when: string): { y: number; mo: number; d: number } | null {
+  const [y, mo, d] = when.split("-").map(Number);
+  const t0 = todayInZone(club.timezone);
+  const chosen = Date.UTC(y, mo - 1, d);
+  const today = Date.UTC(t0.y, t0.mo - 1, t0.d);
+  if (!(y && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) || chosen > today || chosen < today - 86_400_000) return null;
+  return { y, mo, d };
 }
 
 async function clientClipStart(sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, lang: Lang) {
@@ -2113,7 +2209,7 @@ async function showMenu(
       "🎬 <b>Мои удары</b> — видео вашей игры с камеры",
       "🎁 <b>Бонусы</b> — кешбэк, уровень и подарки"];
   const rich =
-    (isHttpUrl(club.bot_welcome_photo_url) ? `<figure><img src="${esc(club.bot_welcome_photo_url)}"/></figure>` : "") +
+    (isHttpUrl(club.bot_welcome_photo_url) ? `<figure><img src="${escAttr(club.bot_welcome_photo_url)}"/></figure>` : "") +
     `<h1>✨ ${esc(club.club_name)}</h1>` +
     `<p>👋 ${L(lang, "Привет", "Salom")}, <b>${esc(firstName)}</b>!</p>` +
     `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>` +
@@ -2287,16 +2383,7 @@ async function handleText(
         reply_markup: { force_reply: true, input_field_placeholder: "21:47" },
       });
     }
-    const { data: made, error: clipError } = await sb.rpc("bot_clip_request", {
-      p_club_id: club.club_id, p_tg_id: tgId,
-      p_resource_id: String(pending.payload?.resource_id ?? ""), p_moment: moment.toISOString(),
-    });
-    if (clipError) console.error("clip request", clipError);
-    if (made?.ok) await setPending(sb, club.club_id, tgId, null);
-    await send(token, chatId, clipError ? L(lang, "Не получилось — попробуйте ещё раз.", "Bo'lmadi — yana urinib ko'ring.") : clipReply(made?.reason, Boolean(made?.ok), lang), {
-      reply_markup: clientKeyboardFor(lang, club.club_id),
-    });
-    return;
+    return void requestClip(sb, club, token, chatId, tgId, String(pending.payload?.resource_id ?? ""), moment, lang);
   }
 
   if (pending?.action === "poll_idea") {
@@ -2600,6 +2687,54 @@ app.post("/club-bot", async (req, res) => {
           await setPending(sb, c.club_id, tgId, null);
           return res.send("ok");
         }
+        const unavailable = () => sendClassic(token, chatId, L(lang, "Эта функция сейчас недоступна.", "Bu imkoniyat hozir mavjud emas."), {
+          reply_markup: clientKeyboardFor(lang, c.club_id),
+        });
+        // "⚡ N min ago": the last whole minute that far back.
+        if (data.startsWith("clip:a:")) {
+          const [, , ago, tableId] = data.split(":");
+          const table = (await clipTables(sb, c.club_id)).find((t) => t.id === tableId);
+          const minutes = Number(ago);
+          if (!table || !(minutes >= 1 && minutes <= 60)) return void (await unavailable(), res.send("ok"));
+          const moment = new Date(Math.floor((Date.now() - minutes * 60_000) / 60_000) * 60_000);
+          await requestClip(sb, c, token, chatId, tgId, table.id, moment, lang);
+          return res.send("ok");
+        }
+        if (data.startsWith("clip:h:")) {
+          const [, , when, hh, tableId] = data.split(":");
+          const table = (await clipTables(sb, c.club_id)).find((t) => t.id === tableId);
+          const day = clipDayOk(c, when);
+          const hour = Number(hh);
+          if (!table || !day || !(hour >= 0 && hour <= 23)) return void (await unavailable(), res.send("ok"));
+          const now = Date.now();
+          const minutes = Array.from({ length: 60 }, (_, m) => m).filter((m) => {
+            const t = zonedTimeToUtc(day.y, day.mo, day.d, hour, m, c.timezone).getTime();
+            return t <= now - 60_000 && t > now - 86_400_000;
+          });
+          if (!minutes.length) {
+            await sendClassic(token, chatId, clipReply("TOO_FRESH", false, lang), { reply_markup: clientKeyboardFor(lang, c.club_id) });
+            return res.send("ok");
+          }
+          await send(token, chatId, L(lang,
+            `🎬 <b>${esc(table.name)} · ${pad(day.d)}.${pad(day.mo)} · ${hh}:__</b>\n\nВыберите минуту удара 👇`,
+            `🎬 <b>${esc(table.name)} · ${pad(day.d)}.${pad(day.mo)} · ${hh}:__</b>\n\nZarba daqiqasini tanlang 👇`), {
+            reply_markup: { inline_keyboard: [
+              ...chunk(minutes.map((m) => ({ text: `${hh}:${pad(m)}`, callback_data: `clip:m:${when}:${hh}${pad(m)}:${table.id}` })), 5),
+              [{ text: L(lang, "◂ Другой час", "◂ Boshqa soat"), callback_data: `clip:d:${when}:${table.id}` }],
+            ] },
+          });
+          return res.send("ok");
+        }
+        if (data.startsWith("clip:m:")) {
+          const [, , when, hhmmRaw, tableId] = data.split(":");
+          const table = (await clipTables(sb, c.club_id)).find((t) => t.id === tableId);
+          const day = clipDayOk(c, when);
+          const hour = Number(hhmmRaw?.slice(0, 2));
+          const minute = Number(hhmmRaw?.slice(2, 4));
+          if (!table || !day || !(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) return void (await unavailable(), res.send("ok"));
+          await requestClip(sb, c, token, chatId, tgId, table.id, zonedTimeToUtc(day.y, day.mo, day.d, hour, minute, c.timezone), lang);
+          return res.send("ok");
+        }
         if (data.startsWith("clip:d:")) {
           const [, kind, when, tableId] = data.split(":");
           const table = (await clipTables(sb, c.club_id)).find((t) => t.id === tableId);
@@ -2617,12 +2752,24 @@ app.post("/club-bot", async (req, res) => {
             return res.send("ok");
           }
           const label = `${pad(dd)}.${pad(mm)}.${yy}`;
+          // Typing "21:47" keeps working; the buttons just save the typing.
           await setPending(sb, c.club_id, tgId, "clip_time", { resource_id: table.id, table: table.name, date: { y: yy, mo: mm, d: dd } });
+          const now = Date.now();
+          const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => {
+            const start = zonedTimeToUtc(yy, mm, dd, h, 0, c.timezone).getTime();
+            return start < now - 60_000 && start + 3_600_000 > now - 86_400_000;
+          });
+          if (!hours.length) {
+            await sendClassic(token, chatId, clipReply("TOO_OLD", false, lang), { reply_markup: clientKeyboardFor(lang, c.club_id) });
+            return res.send("ok");
+          }
           await send(token, chatId, L(lang,
-            `🎬 <b>${esc(table.name)}</b> · ${label}\n\nНапишите время удара, например <b>21:47</b>.`,
-            `🎬 <b>${esc(table.name)}</b> · ${label}\n\nZarba vaqtini yozing, masalan <b>21:47</b>.`), {
-            parse_mode: "HTML",
-            reply_markup: { force_reply: true, input_field_placeholder: "21:47" },
+            `🎬 <b>${esc(table.name)} · ${label}</b>\n\nВыберите час удара 👇\nМожно и написать время, например <b>21:47</b>.`,
+            `🎬 <b>${esc(table.name)} · ${label}</b>\n\nZarba soatini tanlang 👇\nVaqtni yozish ham mumkin, masalan <b>21:47</b>.`), {
+            reply_markup: { inline_keyboard: chunk(hours.map((h) => ({
+              text: `🕒 ${pad(h)}:00`,
+              callback_data: `clip:h:${when}:${pad(h)}:${table.id}`,
+            })), 4) },
           });
           return res.send("ok");
         }
@@ -2635,10 +2782,13 @@ app.post("/club-bot", async (req, res) => {
         }
         const t0 = todayInZone(c.timezone);
         await send(token, chatId, L(lang,
-          `🎬 <b>${esc(picked.name)}</b>\n\nКогда это было? Запись хранится 24 часа.`,
-          `🎬 <b>${esc(picked.name)}</b>\n\nBu qachon bo'lgan? Yozuv 24 soat saqlanadi.`), {
-          parse_mode: "HTML",
-          reply_markup: { inline_keyboard: [[0, 1].map((back) => {
+          `🎬 <b>${esc(picked.name)}</b>\n\n⚡ Удар был только что? Нажмите, сколько минут назад.\n📅 Или выберите день — потом час и минуту. Запись хранится 24 часа.`,
+          `🎬 <b>${esc(picked.name)}</b>\n\n⚡ Zarba hozirgina bo'ldimi? Necha daqiqa oldin bo'lganini bosing.\n📅 Yoki kunni tanlang — keyin soat va daqiqani. Yozuv 24 soat saqlanadi.`), {
+          reply_markup: { inline_keyboard: [...chunk([1, 3, 5, 10].map((k) => ({
+            text: L(lang, `⚡ ${k} мин назад`, `⚡ ${k} daq oldin`),
+            callback_data: `clip:a:${k}:${picked.id}`,
+            ...(k === 1 ? { style: "primary" } : {}),
+          })), 2), [0, 1].map((back) => {
             const d = new Date(Date.UTC(t0.y, t0.mo - 1, t0.d - back));
             const label = `${back === 0 ? L(lang, "Сегодня", "Bugun") : L(lang, "Вчера", "Kecha")} · ${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}`;
             return { text: label, callback_data: `clip:d:${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}:${picked.id}` };
