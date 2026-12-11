@@ -381,11 +381,39 @@ const isHttpUrl = (u: unknown): u is string => typeof u === "string" && /^https?
 // Telegram's animated full-screen effect, private chats only.
 const EFFECT_PARTY = "5046509860389126442"; // 🎉
 
+// Rich message with one freshly rendered picture inside it: the PNG is
+// uploaded in the same request and referenced as tg://photo?id=<mediaId>.
+// On any refusal the caller's classic message goes out instead.
+async function sendRichWithPhoto(
+  token: string, chat_id: number, html: string, mediaId: string, png: Uint8Array,
+  fallback: () => Promise<unknown>, extra: { reply_markup?: unknown; message_effect_id?: string } = {},
+) {
+  try {
+    const form = new FormData();
+    form.append("chat_id", String(chat_id));
+    if (extra.message_effect_id && chat_id > 0) form.append("message_effect_id", extra.message_effect_id);
+    form.append("rich_message", JSON.stringify({
+      html,
+      skip_entity_detection: true,
+      media: [{ id: mediaId, media: { type: "photo", media: `attach://${mediaId}` } }],
+    }));
+    if (extra.reply_markup) form.append("reply_markup", JSON.stringify(decorateMarkup(extra.reply_markup)));
+    form.append(mediaId, new Blob([png], { type: "image/png" }), `${mediaId}.png`);
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendRichMessage`, { method: "POST", body: form });
+    if (res.ok) return;
+    console.error("sendRichMessage(photo)", await res.text());
+  } catch (error) {
+    console.error("sendRichMessage(photo)", error);
+  }
+  await fallback();
+}
+
 // Bot API 10.1 rich message (headings, tables, quotes, collapsible blocks).
 // If Telegram refuses it for any reason, the client still gets the classic
 // message -- a fancier layout must never cost a reply.
 async function sendRich(
   token: string, chat_id: number, html: string, fallback: string, extra: Record<string, unknown> = {},
+  fallbackExtra: Record<string, unknown> = extra,
 ) {
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendRichMessage`, {
@@ -403,7 +431,7 @@ async function sendRich(
   } catch (error) {
     console.error("sendRichMessage", error);
   }
-  return send(token, chat_id, fallback, extra);
+  return send(token, chat_id, fallback, fallbackExtra);
 }
 
 // Mandatory before anything else works: a fresh chat_id/telegram_id gets no
@@ -1205,11 +1233,33 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
     return void send(token, chatId, L(lang, "Мест пока нет 🙁", "Hozircha joy yo'q 🙁"), { reply_markup: clientKeyboardFor(lang) });
   }
 
-  await send(
-    token, chatId,
+  const freeRows = list.filter((r) => r.is_free);
+  const busyRows = list.filter((r) => !r.is_free);
+  const icon = (r: Record<string, unknown>) => r.family === "BILLIARD" ? "⚪" : "🎮";
+  const rich =
+    `<h2>📅 ${L(lang, "Бронирование", "Band qilish")}</h2>` +
+    `<p>${L(lang, "Выберите стол — потом время.", "Joyni tanlang — keyin vaqtni.")}</p>` +
+    (freeRows.length
+      ? `<h4>🟢 ${L(lang, "Свободны", "Bo'sh")}</h4>` + richButtons(...freeRows.map((r) => [{
+        text: `${icon(r)} ${r.name} · ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "ч", "soat")}`,
+        data: `bk:${r.id}`, style: "success" as const,
+      }]))
+      : "") +
+    (busyRows.length
+      ? `<h4>🔴 ${L(lang, "Заняты — встать в очередь", "Band — navbatga turish")}</h4>` + richButtons(...busyRows.map((r) => [{
+        text: `${icon(r)} ${r.name} · ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`,
+        data: `wait:${r.family}`,
+      }]))
+      : "") +
+    `<blockquote>${L(lang,
+      "Занятый стол не нужно караулить: встаньте в очередь — напишем, как только освободится.",
+      "Band joyni kutib turmang: navbatga turing — bo'shashi bilan yozamiz.")}</blockquote>`;
+  await sendRich(
+    token, chatId, rich,
     L(lang,
       "🎮 <b>Какой стол забронируем?</b>\nЗанятые можно не ждать вслепую — сразу вставайте в очередь, места свободны для брони на другое время.",
       "🎮 <b>Qaysi joyni band qilamiz?</b>\nBand joyni kutib turmang — darhol navbatga turing, bo'sh joylarni esa boshqa vaqtga band qilsa bo'ladi."),
+    {},
     {
       reply_markup: {
         inline_keyboard: list.map((r) => [{
@@ -1275,7 +1325,14 @@ async function askBookingTime(
 ) {
   await setPending(sb, club.club_id, tgId, "book_time", { resource_id: resourceId });
   const slots = upcomingSlots(club.timezone);
-  await send(token, chatId, `<b>${L(lang, "На какое время?", "Qaysi vaqtga?")}</b>`, {
+  const rich =
+    `<h2>🕒 ${L(lang, "На какое время?", "Qaysi vaqtga?")}</h2>` +
+    `<p>${L(lang, "Бронь на 1 час. Выберите время или напишите своё.", "Bron 1 soatga. Vaqtni tanlang yoki o'zingiznikini yozing.")}</p>` +
+    richButtons(
+      ...chunk(slots.map((s, i) => ({ text: `🕒 ${s}`, data: `bt:${s}`, ...(i === 0 ? { style: "primary" as const } : {}) })), 3),
+      [{ text: L(lang, "✏️ Другое время", "✏️ Boshqa vaqt"), data: "bt:custom" }],
+    );
+  await sendRich(token, chatId, rich, `<b>${L(lang, "На какое время?", "Qaysi vaqtga?")}</b>`, {}, {
     reply_markup: {
       inline_keyboard: [
         ...chunk(slots.map((s) => ({ text: s, callback_data: `bt:${s}` })), 3),
@@ -1357,7 +1414,24 @@ async function finishBooking(
     durationLabel: L(lang, "1 час", "1 soat"),
     lang,
   });
-  await sendPhotoBytes(token, chatId, ticketPng, {
+  const ticketRow = (k: string, v: string) => `<tr><td>${k}</td><td align="right"><b>${v}</b></td></tr>`;
+  const ticketHtml =
+    `<figure><img src="tg://photo?id=ticket"/></figure>` +
+    `<h2>✅ ${L(lang, "Бронь подтверждена!", "Bron tasdiqlandi!")}</h2>` +
+    `<table bordered striped>` +
+    ticketRow(`🎱 ${L(lang, "Стол", "Joy")}`, esc(data.resource_name)) +
+    ticketRow(`📅 ${L(lang, "Дата", "Sana")}`, esc(ticketDateLabel(String(data.starts_at), club.timezone, lang))) +
+    ticketRow(`🕒 ${L(lang, "Время", "Vaqt")}`, esc(hhmm(String(data.starts_at), club.timezone))) +
+    ticketRow(`⏳ ${L(lang, "Длительность", "Davomiyligi")}`, L(lang, "1 час", "1 soat")) +
+    `</table>` +
+    `<blockquote>${L(lang,
+      "Ждём вас! Если планы изменятся — отмените бронь кнопкой ниже, чтобы стол достался другим.",
+      "Sizni kutamiz! Rejalar o'zgarsa — boshqalarga joy qolishi uchun bronni quyidagi tugma bilan bekor qiling.")}</blockquote>` +
+    richButtons(
+      [{ text: L(lang, "✉ Написать администратору", "✉ Administratorga yozish"), data: `radm:${data.reservation_id}` }],
+      [{ text: L(lang, "❌ Отменить бронь", "❌ Bronni bekor qilish"), data: `cancelres:${data.reservation_id}`, style: "danger" }],
+    );
+  await sendRichWithPhoto(token, chatId, ticketHtml, "ticket", ticketPng, () => sendPhotoBytes(token, chatId, ticketPng, {
     caption: L(lang, "✅ <b>Бронирование подтверждено!</b>", "✅ <b>Band qilish tasdiqlandi!</b>"),
     message_effect_id: EFFECT_PARTY,
     reply_markup: {
@@ -1372,7 +1446,7 @@ async function finishBooking(
         }],
       ],
     },
-  });
+  }), { message_effect_id: EFFECT_PARTY });
 
   const { data: chats } = await sb.rpc("bot_admin_chats", { p_club_id: club.club_id });
   // Fire all admin notifications together -- they're independent Telegram
@@ -2140,7 +2214,31 @@ async function handleText(
             qrValue: `CARD:${data.card_token}`,
             lang,
           });
-          await sendPhotoBytes(token, chatId, png, { caption, reply_markup: clientKeyboardFor(lang) });
+          const cur = esc(club.currency_suffix);
+          const row = (k: string, v: string) => `<tr><td>${k}</td><td align="right">${v}</td></tr>`;
+          const info = [
+            row(`📞 ${L(lang, "Телефон", "Telefon")}`, esc(data.phone ?? "—")),
+            row(`🏅 ${L(lang, "Уровень", "Daraja")}`, `<b>${esc(data.tier)}</b>`),
+            ...(Number(data.discount_percent ?? 0) > 0 ? [row(`🏷 ${L(lang, "Скидка", "Chegirma")}`, `${data.discount_percent}%`)] : []),
+            row(`🪙 ${L(lang, "Бонусы", "Bonuslar")}`, `<b>${money(Number(data.bonus_points ?? 0))}</b>`),
+            ...(Number(data.balance ?? 0) > 0 ? [row(`💰 ${L(lang, "На счету", "Hisobda")}`, `${money(Number(data.balance))} ${cur}`)] : []),
+            ...(Number(data.debt ?? 0) > 0 ? [row(`📄 ${L(lang, "Долг", "Qarz")}`, `${money(Number(data.debt))} ${cur}`)] : []),
+            row(`📅 ${L(lang, "Визитов", "Tashriflar")}`, String(data.visits ?? 0)),
+          ].join("");
+          const rich =
+            `<figure><img src="tg://photo?id=card"/></figure>` +
+            `<h2>👤 ${esc(data.name)}</h2>` +
+            `<table bordered striped>${info}</table>` +
+            `<blockquote>📲 ${L(lang,
+              "Покажите QR-код на карточке кассиру — бонусы и скидка начислятся сами.",
+              "Kartadagi QR-kodni kassirga ko'rsating — bonus va chegirma o'zi hisoblanadi.")}</blockquote>` +
+            richButtons([
+              { text: clientLabel("bonus", lang), data: "wb:bonus", style: "success" },
+              { text: clientLabel("invite", lang), data: "wb:invite" },
+            ]);
+          await sendRichWithPhoto(token, chatId, rich, "card", png,
+            () => sendPhotoBytes(token, chatId, png, { caption, reply_markup: clientKeyboardFor(lang) }),
+            { reply_markup: clientKeyboardFor(lang) });
           return;
         }
         await send(token, chatId, caption, { reply_markup: clientKeyboardFor(lang) });
