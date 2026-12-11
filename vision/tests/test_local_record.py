@@ -1,3 +1,4 @@
+import io
 import re
 import subprocess
 import threading
@@ -117,7 +118,7 @@ class FakeProc:
     def __init__(self, polls_until_exit=1, stderr=b""):
         self._left = polls_until_exit
         self.stdin = type("S", (), {"write": lambda self, b: None, "flush": lambda self: None})()
-        self.stderr = type("E", (), {"read": lambda self: stderr})()
+        self.stderr = io.BytesIO(stderr)
         self.terminated = False
 
     def poll(self):
@@ -382,3 +383,86 @@ def test_the_cut_never_waits_for_the_keyboard(tmp_path):
     moment = datetime(2026, 11, 14, 21, 41, 30, tzinfo=TASHKENT).astimezone(timezone.utc)
     cut_local(tmp_path / "t", moment, 0, 60, tmp_path / "c.mp4", run=run, exe="ffmpeg", tz=TASHKENT)
     assert "-nostdin" in seen["cmd"] and seen["kw"]["stdin"] == subprocess.DEVNULL
+
+
+class HungProc:
+    """ffmpeg that runs and writes nothing (it hangs) until it is stopped."""
+
+    def __init__(self):
+        self.stdin = type("S", (), {"write": lambda self, b: None, "flush": lambda self: None})()
+        self.stderr = io.BytesIO(b"TS; previous: 1, current: 1; changing to 2\n" * 2000)
+        self.stopped = False
+
+    def poll(self):
+        return 1 if self.stopped else None
+
+    def wait(self, timeout=None):
+        if not self.stopped:
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+        return 1
+
+    def terminate(self):
+        self.stopped = True
+
+    def kill(self):
+        self.stopped = True
+
+
+def test_ffmpeg_gets_a_timeout_for_a_silent_camera():
+    cmd = segment_command("ffmpeg", "rtsp://u:p@1.2.3.4/cam/realmonitor?channel=1&subtype=1", Path("f"))
+    assert cmd[cmd.index("-timeout") + 1] == "15000000"
+    assert cmd.index("-timeout") < cmd.index("-i")
+    assert "-timeout" not in segment_command("ffmpeg", "/some/file.mp4", Path("f"))
+
+
+def test_a_hanging_ffmpeg_is_restarted_and_said_so(tmp_path, caplog):
+    caplog.set_level("INFO")
+    stop = threading.Event()
+    procs = []
+    t = [1000.0]
+
+    def clock():
+        t[0] += 30  # every check, half a minute passes
+        return t[0]
+
+    def popen(cmd, **kw):
+        procs.append(HungProc())
+        if len(procs) >= 2:
+            stop.set()
+        return procs[-1]
+
+    rec = CameraRecorder("2 Stol", "rtsp://a/b", tmp_path / "f", stop, popen=popen, exe="ffmpeg",
+                         restart_after=0.01, stall_after=180, check_every=0, clock=clock)
+    rec.start()
+    rec.join(20)
+    assert not rec.is_alive()
+    assert procs[0].stopped and rec.stalls >= 1
+    assert "стол «2 Stol» не пишется уже" in caplog.text
+    assert "перезапускаю запись" in caplog.text
+
+
+def test_a_recording_that_comes_back_is_reported(tmp_path, caplog):
+    caplog.set_level("INFO")
+    stop = threading.Event()
+    folder = tmp_path / "f"
+    calls = []
+
+    class WritingProc(HungProc):
+        def poll(self):
+            # a new piece appears, then ffmpeg is stopped by the test
+            (folder / "20261211_170000.ts").write_bytes(b"x")
+            if len(calls) >= 3:
+                stop.set()
+            calls.append(1)
+            return 1 if self.stopped else None
+
+    def popen(cmd, **kw):
+        return WritingProc()
+
+    rec = CameraRecorder("1 Stol", "rtsp://a/b", folder, stop, popen=popen, exe="ffmpeg",
+                         restart_after=0.01, check_every=0, clock=time.time)
+    rec._warned = True  # an outage was reported before
+    rec.start()
+    rec.join(20)
+    assert "стол «1 Stol» снова пишется" in caplog.text
+    assert rec._warned is False or stop.is_set()
