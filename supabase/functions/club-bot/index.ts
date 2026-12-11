@@ -146,6 +146,21 @@ function dayLabel(iso: string, timeZone: string) {
   return `${d} ${hhmm(iso, timeZone)}`;
 }
 
+// --- Bookings on the table board -------------------------------------------
+type Resv = { starts_at: string; ends_at: string };
+const resvOf = (r: Record<string, unknown>): Resv[] => Array.isArray(r.reservations) ? r.reservations as Resv[] : [];
+const dateKey = (iso: string | Date, timeZone: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+// "21:00" today, "завтра 10:00" otherwise.
+function resvWhen(iso: string, timeZone: string, lang: Lang) {
+  const today = dateKey(new Date(), timeZone) === dateKey(iso, timeZone);
+  return `${today ? "" : L(lang, "завтра ", "ertaga ")}${hhmm(iso, timeZone)}`;
+}
+// The booking that holds the table right now, if any.
+const resvNow = (r: Record<string, unknown>) => resvOf(r).find((v) =>
+  new Date(v.starts_at).getTime() <= Date.now() && new Date(v.ends_at).getTime() > Date.now());
+const resvNext = (r: Record<string, unknown>) => resvOf(r).find((v) => new Date(v.starts_at).getTime() > Date.now());
+
 const MONTHS_RU = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 const MONTHS_UZ = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
 const WEEKDAYS_RU = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
@@ -389,7 +404,9 @@ function richButtonsFromKeyboard(markup: unknown): string | null {
       const text = String(b?.text ?? "");
       const style = b?.style ?? buttonStyleFor(text);
       const st = style ? ` style="${escAttr(style)}"` : "";
-      if (typeof b?.callback_data === "string") {
+      if (b?.callback_data === "noop") {
+        cells.push(`<tg-button type="disabled">${esc(text)}</tg-button>`);
+      } else if (typeof b?.callback_data === "string") {
         if (/^(chatc$|chatreply:|mtr:)/.test(b.callback_data)) return null;
         cells.push(`<tg-button type="callback_data"${st} data="${escAttr(b.callback_data)}">${esc(text)}</tg-button>`);
       } else if (typeof b?.url === "string") {
@@ -1014,38 +1031,56 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
       reply_markup: clientKeyboardFor(lang, club.club_id),
     });
   }
-  const freeCount = all.filter((r) => r.is_free).length;
+  const tz = club.timezone;
+  // A free table held by a booking right now is not really free.
+  const freeCount = all.filter((r) => r.is_free && !resvNow(r)).length;
+  const stateOf = (r: Record<string, unknown>) => {
+    const now = resvNow(r);
+    const next = resvNext(r);
+    const base = !r.is_free
+      ? `🔴 ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`
+      : now
+      ? `🟡 ${L(lang, "бронь до", "bron")} ${hhmm(now.ends_at, tz)}${L(lang, "", " gacha")}`
+      : `🟢 ${L(lang, "свободен", "bo'sh")}`;
+    return next ? `${base} · 📌 ${resvWhen(next.starts_at, tz, lang)}` : base;
+  };
   const text = all.map((r) => {
     const icon = r.family === "BILLIARD" ? "⚪" : "🎮";
-    if (r.is_free) {
-      return `🟢 ${icon} <b>${r.name}</b> — ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "час", "soat")}`;
-    }
-    const played = r.started_at
-      ? elapsedLabel(String(r.started_at), lang)
-      : L(lang, "занят", "band");
-    return `🔴 ${icon} <b>${r.name}</b> — ${played}`;
+    const price = r.is_free && !resvNow(r)
+      ? ` · ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "час", "soat")}`
+      : "";
+    return `${icon} <b>${esc(r.name)}</b> — ${stateOf(r)}${price}`;
   }).join("\n");
+  const bookings = all.flatMap((r) => resvOf(r).map((v) => ({ name: String(r.name ?? ""), ...v })))
+    .sort((a, b) => a.starts_at.localeCompare(b.starts_at)).slice(0, 10);
 
   const tableRows = all.map((r) => {
     const icon = r.family === "BILLIARD" ? "⚪" : "🎮";
-    const state = r.is_free
-      ? `🟢 ${L(lang, "свободен", "bo'sh")}`
-      : `🔴 ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`;
     const price = `${money(Number(r.price_per_hour ?? 0))} ${esc(club.currency_suffix)}`;
-    return `<tr><td>${icon} <b>${esc(r.name)}</b></td><td>${state}</td><td align="right">${price}</td></tr>`;
+    return `<tr><td>${icon} <b>${esc(r.name)}</b></td><td>${stateOf(r)}</td><td align="right">${price}</td></tr>`;
   }).join("");
+  const bookingsHtml = bookings.length
+    ? `<h3>📌 ${L(lang, "Брони", "Bronlar")}</h3><table bordered striped compact>` +
+      bookings.map((b) => `<tr><td>${esc(b.name)}</td><td align="right"><b>${resvWhen(b.starts_at, tz, lang)}–${hhmm(b.ends_at, tz)}</b></td></tr>`).join("") +
+      `</table>`
+    : "";
+  const bookingsText = bookings.length
+    ? `\n\n📌 <b>${L(lang, "Брони", "Bronlar")}</b>\n` +
+      bookings.map((b) => `• ${esc(b.name)} — ${resvWhen(b.starts_at, tz, lang)}–${hhmm(b.ends_at, tz)}`).join("\n")
+    : "";
   const rich =
     `<h2>🎮 ${L(lang, "Столы клуба", "Klub joylari")}</h2>` +
     `<p>${L(lang, "Свободно", "Bo'sh")} <mark><b>${freeCount}</b> ${L(lang, "из", "/")} ${all.length}</mark></p>` +
     `<table bordered striped><tr><th>${L(lang, "Стол", "Joy")}</th><th>${L(lang, "Сейчас", "Hozir")}</th>` +
     `<th>${L(lang, "Цена/час", "Narx/soat")}</th></tr>${tableRows}</table>` +
+    bookingsHtml +
     richButtons([
       { text: clientLabel("book", lang), data: "wb:book", style: "primary" },
       { text: L(lang, "🔄 Обновить", "🔄 Yangilash"), data: "wb:tables" },
     ]);
   await sendRich(
     token, chatId, rich,
-    `🎮 <b>${L(lang, "Столы клуба", "Klub joylari")}</b> · ${L(lang, "свободно", "bo'sh")} ${freeCount}/${all.length}\n${DIVIDER}\n${text}`,
+    `🎮 <b>${L(lang, "Столы клуба", "Klub joylari")}</b> · ${L(lang, "свободно", "bo'sh")} ${freeCount}/${all.length}\n${DIVIDER}\n${text}${bookingsText}`,
     { reply_markup: clientKeyboardFor(lang, club.club_id) },
   );
 }
@@ -1329,45 +1364,90 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
     return void send(token, chatId, L(lang, "Мест пока нет 🙁", "Hozircha joy yo'q 🙁"), { reply_markup: clientKeyboardFor(lang) });
   }
 
-  const freeRows = list.filter((r) => r.is_free);
-  const busyRows = list.filter((r) => !r.is_free);
+  const tz = club.timezone;
   const icon = (r: Record<string, unknown>) => r.family === "BILLIARD" ? "⚪" : "🎮";
+  // Free right now (not played on, not held by a booking) / everything else.
+  const freeRows = list.filter((r) => r.is_free && !resvNow(r));
+  const busyRows = list.filter((r) => !r.is_free || resvNow(r));
+  const nextNote = (r: Record<string, unknown>) => {
+    const next = resvNext(r);
+    return next ? ` · 📌 ${resvWhen(next.starts_at, tz, lang)}` : "";
+  };
+  const freeText = (r: Record<string, unknown>) =>
+    `${icon(r)} ${r.name} · ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "ч", "soat")}${nextNote(r)}`;
+  const busyText = (r: Record<string, unknown>) => {
+    const now = resvNow(r);
+    const state = !r.is_free
+      ? (r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band"))
+      : `${L(lang, "бронь до", "bron")} ${hhmm(String(now?.ends_at), tz)}${L(lang, "", " gacha")}`;
+    return `${icon(r)} ${r.name} · ${state}${nextNote(r)}`;
+  };
+  // A busy table: book it for later, or queue for the first one to free up.
+  const busyData = (r: Record<string, unknown>) => `busy:${r.id}:${r.family}`;
+  const hasBookings = list.some((r) => resvOf(r).length > 0);
   const rich =
     `<h2>📅 ${L(lang, "Бронирование", "Band qilish")}</h2>` +
     `<p>${L(lang, "Выберите стол — потом время.", "Joyni tanlang — keyin vaqtni.")}</p>` +
     (freeRows.length
-      ? `<h4>🟢 ${L(lang, "Свободны", "Bo'sh")}</h4>` + richButtons(...freeRows.map((r) => [{
-        text: `${icon(r)} ${r.name} · ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "ч", "soat")}`,
-        data: `bk:${r.id}`, style: "success" as const,
-      }]))
+      ? `<h4>🟢 ${L(lang, "Свободны сейчас", "Hozir bo'sh")}</h4>` +
+        richButtons(...freeRows.map((r) => [{ text: freeText(r), data: `bk:${r.id}`, style: "success" as const }]))
       : "") +
     (busyRows.length
-      ? `<h4>🔴 ${L(lang, "Заняты — встать в очередь", "Band — navbatga turish")}</h4>` + richButtons(...busyRows.map((r) => [{
-        text: `${icon(r)} ${r.name} · ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`,
-        data: `wait:${r.family}`,
-      }]))
+      ? `<h4>🔴 ${L(lang, "Заняты — бронь на позже или очередь", "Band — keyinroqqa bron yoki navbat")}</h4>` +
+        richButtons(...busyRows.map((r) => [{ text: busyText(r), data: busyData(r) }]))
       : "") +
+    (hasBookings ? `<p>📌 — ${L(lang, "уже есть бронь на это время", "shu vaqtga bron bor")}</p>` : "") +
     `<blockquote>${L(lang,
-      "Занятый стол не нужно караулить: встаньте в очередь — напишем, как только освободится.",
-      "Band joyni kutib turmang: navbatga turing — bo'shashi bilan yozamiz.")}</blockquote>`;
+      "Занятый стол можно забронировать на время, когда он освободится, или встать в очередь — напишем, как только он освободится.",
+      "Band joyni bo'shaydigan vaqtga bron qilish yoki navbatga turish mumkin — bo'shashi bilan yozamiz.")}</blockquote>`;
   await sendRich(
     token, chatId, rich,
     L(lang,
-      "🎮 <b>Какой стол забронируем?</b>\nЗанятые можно не ждать вслепую — сразу вставайте в очередь, места свободны для брони на другое время.",
-      "🎮 <b>Qaysi joyni band qilamiz?</b>\nBand joyni kutib turmang — darhol navbatga turing, bo'sh joylarni esa boshqa vaqtga band qilsa bo'ladi."),
+      "🎮 <b>Какой стол забронируем?</b>\n🟢 свободны сейчас · 🔴 заняты — можно забронировать на позже или встать в очередь · 📌 время брони.",
+      "🎮 <b>Qaysi joyni band qilamiz?</b>\n🟢 hozir bo'sh · 🔴 band — keyinroqqa bron yoki navbat · 📌 bron vaqti."),
     {},
     {
       reply_markup: {
-        inline_keyboard: list.map((r) => [{
-          text: `${r.is_free ? "🟢" : "🔴"} ${r.name}` +
-            (r.is_free
-              ? ` · ${money(Number(r.price_per_hour ?? 0))} ${club.currency_suffix}/${L(lang, "ч", "soat")}`
-              : ` · ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "занят", "band")}`),
-          callback_data: r.is_free ? `bk:${r.id}` : `wait:${r.family}`,
-        }]),
+        inline_keyboard: [
+          ...freeRows.map((r) => [{ text: `🟢 ${freeText(r)}`, callback_data: `bk:${r.id}` }]),
+          ...busyRows.map((r) => [{ text: `🔴 ${busyText(r)}`, callback_data: busyData(r) }]),
+        ],
       },
     },
   );
+}
+
+// Tapped a busy table in the booking list.
+async function askBusyChoice(
+  sb: SupabaseClient, club: Club, token: string, chatId: number, resourceId: string, family: string, lang: Lang,
+) {
+  const { data } = await sb.rpc("bot_resource_board", { p_club_id: club.club_id });
+  const r = ((data ?? []) as Array<Record<string, unknown>>).find((x) => x.id === resourceId);
+  if (!r) return void send(token, chatId, L(lang, "Этот стол не найден.", "Bu joy topilmadi."), { reply_markup: clientKeyboardFor(lang, club.club_id) });
+  const tz = club.timezone;
+  const now = resvNow(r);
+  const lines: string[] = [];
+  if (!r.is_free) {
+    lines.push(`🔴 ${r.started_at ? elapsedLabel(String(r.started_at), lang) : L(lang, "сейчас занят", "hozir band")}` +
+      (r.planned_end_at ? ` · ${L(lang, "до", "")} ${hhmm(String(r.planned_end_at), tz)}${L(lang, "", " gacha")}` : ""));
+  } else if (now) {
+    lines.push(`🟡 ${L(lang, "Бронь до", "Bron")} ${hhmm(now.ends_at, tz)}${L(lang, "", " gacha")}`);
+  }
+  for (const v of resvOf(r)) {
+    if (v !== now) lines.push(`📌 ${L(lang, "Бронь", "Bron")} ${resvWhen(v.starts_at, tz, lang)}–${hhmm(v.ends_at, tz)}`);
+  }
+  await send(token, chatId,
+    `${r.family === "BILLIARD" ? "⚪" : "🎮"} <b>${esc(r.name)}</b>\n\n${lines.join("\n")}\n\n` +
+      L(lang, "Забронировать на время, когда он освободится, или встать в очередь?",
+        "Bo'shaydigan vaqtga bron qilasizmi yoki navbatga turasizmi?"),
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: L(lang, "📅 Забронировать на позже", "📅 Keyinroqqa bron"), callback_data: `bk:${resourceId}`, style: "primary" }],
+          [{ text: L(lang, "⏳ Встать в очередь", "⏳ Navbatga turish"), callback_data: `wait:${family}` }],
+        ],
+      },
+    });
 }
 
 async function joinWaitlist(
@@ -1416,26 +1496,63 @@ async function joinWaitlist(
   );
 }
 
+// "HH:MM" picked in the booking flow -> the moment it means (today, or
+// tomorrow once today's HH:MM has passed). Same rule as finishBooking.
+function bookingSlotUtc(club: Club, hh: number, mm: number): Date {
+  const today = todayInZone(club.timezone);
+  let when = zonedTimeToUtc(today.y, today.mo, today.d, hh, mm, club.timezone);
+  if (when.getTime() < Date.now() - 60_000) {
+    const tomorrow = new Date(Date.UTC(today.y, today.mo - 1, today.d + 1));
+    when = zonedTimeToUtc(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth() + 1, tomorrow.getUTCDate(), hh, mm, club.timezone);
+  }
+  return when;
+}
+
 async function askBookingTime(
   sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, resourceId: string, lang: Lang,
 ) {
-  await setPending(sb, club.club_id, tgId, "book_time", { resource_id: resourceId });
-  const slots = upcomingSlots(club.timezone);
-  const rich =
-    `<h2>🕒 ${L(lang, "На какое время?", "Qaysi vaqtga?")}</h2>` +
-    `<p>${L(lang, "Бронь на 1 час. Выберите время или напишите своё.", "Bron 1 soatga. Vaqtni tanlang yoki o'zingiznikini yozing.")}</p>` +
-    richButtons(
-      ...chunk(slots.map((s, i) => ({ text: `🕒 ${s}`, data: `bt:${s}`, ...(i === 0 ? { style: "primary" as const } : {}) })), 3),
-      [{ text: L(lang, "✏️ Другое время", "✏️ Boshqa vaqt"), data: "bt:custom" }],
-    );
-  await sendRich(token, chatId, rich, `<b>${L(lang, "На какое время?", "Qaysi vaqtga?")}</b>`, {}, {
-    reply_markup: {
-      inline_keyboard: [
-        ...chunk(slots.map((s) => ({ text: s, callback_data: `bt:${s}` })), 3),
-        [{ text: L(lang, "Другое время", "Boshqa vaqt"), callback_data: "bt:custom" }],
-      ],
-    },
+  const from = new Date();
+  const until = new Date(Date.now() + 30 * 3_600_000);
+  const [, { data: busy }] = await Promise.all([
+    setPending(sb, club.club_id, tgId, "book_time", { resource_id: resourceId }),
+    sb.rpc("bot_resource_busy_ranges", {
+      p_club_id: club.club_id, p_resource_id: resourceId, p_from: from.toISOString(), p_until: until.toISOString(),
+    }),
+  ]);
+  const tz = club.timezone;
+  const ranges = ((busy?.ranges ?? []) as Array<{ starts_at: string; ends_at: string; kind?: string }>)
+    .filter((r) => new Date(r.ends_at).getTime() > Date.now())
+    .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  const taken = (slot: string) => {
+    const [hh, mm] = slot.split(":").map(Number);
+    const a = bookingSlotUtc(club, hh, mm).getTime();
+    const b = a + 60 * 60_000;
+    return ranges.some((r) => a < new Date(r.ends_at).getTime() && b > new Date(r.starts_at).getTime());
+  };
+  const slots = upcomingSlots(tz, 9);
+  const firstFree = slots.find((x) => !taken(x));
+  // "noop" buttons turn into greyed-out (disabled) ones in the new look.
+  const buttons = slots.map((x) => taken(x)
+    ? { text: `🔒 ${x}`, callback_data: "noop" }
+    : { text: `🕒 ${x}`, callback_data: `bt:${x}`, ...(x === firstFree ? { style: "primary" } : {}) });
+  const busyLines = ranges.slice(0, 6).map((r) => {
+    const what = r.kind === "session" ? L(lang, "играют", "o'ynashmoqda") : L(lang, "бронь", "bron");
+    const start = new Date(r.starts_at).getTime() < Date.now() ? L(lang, "сейчас", "hozir") : resvWhen(r.starts_at, tz, lang);
+    return `• ${start}–${hhmm(r.ends_at, tz)} — ${what}`;
   });
+  await send(token, chatId,
+    `🕒 <b>${L(lang, "На какое время?", "Qaysi vaqtga?")}</b>\n\n` +
+      L(lang, "Бронь на 1 час. Выберите время или напишите своё, например 18:30.",
+        "Bron 1 soatga. Vaqtni tanlang yoki o'zingiznikini yozing, masalan 18:30.") +
+      (busyLines.length ? `\n\n🔒 <b>${L(lang, "Занято", "Band")}</b>\n${busyLines.join("\n")}` : ""),
+    {
+      reply_markup: {
+        inline_keyboard: [
+          ...chunk(buttons, 3),
+          [{ text: L(lang, "✏️ Другое время", "✏️ Boshqa vaqt"), callback_data: "bt:custom" }],
+        ],
+      },
+    });
 }
 
 async function reservationContext(sb: SupabaseClient, clubId: string, reservationId: string) {
@@ -2849,6 +2966,11 @@ app.post("/club-bot", async (req, res) => {
 
       if (data.startsWith("bk:")) {
         await askBookingTime(sb, c, token, chatId, tgId, data.slice(3), lang);
+        return res.send("ok");
+      }
+      if (data.startsWith("busy:")) {
+        const [, resourceId, family] = data.split(":");
+        await askBusyChoice(sb, c, token, chatId, resourceId, family ?? "", lang);
         return res.send("ok");
       }
       if (data.startsWith("wait:")) {
