@@ -869,7 +869,8 @@ String _bookingTitle(Map<String, dynamic> booking) {
   final day = today
       ? ''
       : '${start.day.toString().padLeft(2, '0')}.${start.month.toString().padLeft(2, '0')}, ';
-  return '${tr('Bron')} $day${_clockOf(start.toIso8601String())}';
+  final vip = booking['open_ended'] == true ? ' · VIP' : '';
+  return '${tr('Bron')} $day${_clockOf(start.toIso8601String())}$vip';
 }
 
 /// Who booked and for how many: "Aziz · 4".
