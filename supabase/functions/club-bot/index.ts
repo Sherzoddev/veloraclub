@@ -372,6 +372,15 @@ async function tg(token: string, method: string, body: unknown) {
 const send = (token: string, chat_id: number, text: string, extra: Record<string, unknown> = {}) =>
   tg(token, "sendMessage", { chat_id, text, parse_mode: "HTML", ...extra });
 
+// Bot API 10.3 buttons placed right inside a rich message.
+type RichButton = { text: string; data: string; style?: "success" | "primary" | "danger" };
+const richButtons = (...rows: RichButton[][]) => rows.map((row) =>
+  `<tg-button-row>${row.map((b) =>
+    `<tg-button type="callback_data"${b.style ? ` style="${b.style}"` : ""} data="${esc(b.data)}">${esc(b.text)}</tg-button>`).join("")}</tg-button-row>`).join("");
+const isHttpUrl = (u: unknown): u is string => typeof u === "string" && /^https?:\/\//i.test(u);
+// Telegram's animated full-screen effect, private chats only.
+const EFFECT_PARTY = "5046509860389126442"; // 🎉
+
 // Bot API 10.1 rich message (headings, tables, quotes, collapsible blocks).
 // If Telegram refuses it for any reason, the client still gets the classic
 // message -- a fancier layout must never cost a reply.
@@ -443,10 +452,11 @@ async function sendDocument(token: string, chat_id: number, filename: string, cs
 
 async function sendPhotoBytes(
   token: string, chat_id: number, bytes: Uint8Array,
-  opts: { caption?: string; reply_markup?: unknown } = {},
+  opts: { caption?: string; reply_markup?: unknown; message_effect_id?: string } = {},
 ) {
   const form = new FormData();
   form.append("chat_id", String(chat_id));
+  if (opts.message_effect_id && chat_id > 0) form.append("message_effect_id", opts.message_effect_id);
   if (opts.caption) {
     form.append("caption", opts.caption);
     form.append("parse_mode", "HTML");
@@ -930,9 +940,10 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
     `<p>${L(lang, "Свободно", "Bo'sh")} <mark><b>${freeCount}</b> ${L(lang, "из", "/")} ${all.length}</mark></p>` +
     `<table bordered striped><tr><th>${L(lang, "Стол", "Joy")}</th><th>${L(lang, "Сейчас", "Hozir")}</th>` +
     `<th>${L(lang, "Цена/час", "Narx/soat")}</th></tr>${tableRows}</table>` +
-    (freeCount > 0
-      ? `<blockquote>${L(lang, "Хотите занять стол? Нажмите «📅 Забронировать» 👇", "Joy band qilmoqchimisiz? «📅 Band qilish» tugmasini bosing 👇")}</blockquote>`
-      : "");
+    richButtons([
+      { text: clientLabel("book", lang), data: "wb:book", style: "primary" },
+      { text: L(lang, "🔄 Обновить", "🔄 Yangilash"), data: "wb:tables" },
+    ]);
   await sendRich(
     token, chatId, rich,
     `🎮 <b>${L(lang, "Столы клуба", "Klub joylari")}</b> · ${L(lang, "свободно", "bo'sh")} ${freeCount}/${all.length}\n${DIVIDER}\n${text}`,
@@ -1124,6 +1135,10 @@ async function clientBonus(sb: SupabaseClient, club: Club, token: string, chatId
       `<th>${L(lang, "кешбэк", "keshbek")}</th></tr>${tierRows}</table></details>`);
   }
 
+  rich.push(richButtons([
+    { text: clientLabel("invite", lang), data: "wb:invite", style: "success" },
+    { text: clientLabel("me", lang), data: "wb:me" },
+  ]));
   await sendRich(token, chatId, rich.join(""), lines.join("\n"), { reply_markup: clientKeyboardFor(lang, club.club_id) });
 }
 
@@ -1344,6 +1359,7 @@ async function finishBooking(
   });
   await sendPhotoBytes(token, chatId, ticketPng, {
     caption: L(lang, "✅ <b>Бронирование подтверждено!</b>", "✅ <b>Band qilish tasdiqlandi!</b>"),
+    message_effect_id: EFFECT_PARTY,
     reply_markup: {
       inline_keyboard: [
         [{
@@ -2023,10 +2039,16 @@ async function showMenu(
       "🎬 <b>Мои удары</b> — видео вашей игры с камеры",
       "🎁 <b>Бонусы</b> — кешбэк, уровень и подарки"];
   const rich =
+    (isHttpUrl(club.bot_welcome_photo_url) ? `<figure><img src="${esc(club.bot_welcome_photo_url)}"/></figure>` : "") +
     `<h1>✨ ${esc(club.club_name)}</h1>` +
     `<p>👋 ${L(lang, "Привет", "Salom")}, <b>${esc(firstName)}</b>!</p>` +
     `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>` +
-    `<blockquote>${L(lang, "Выбирайте на клавиатуре ниже 👇", "Quyidagi tugmalardan birini tanlang 👇")}</blockquote>`;
+    richButtons(
+      [{ text: clientLabel("tables", lang), data: "wb:tables", style: "success" },
+        { text: clientLabel("book", lang), data: "wb:book", style: "primary" }],
+      [{ text: clientLabel("bonus", lang), data: "wb:bonus" }, { text: clientLabel("clip", lang), data: "wb:clip" }],
+    ) +
+    `<footer>${L(lang, "Всё то же — на клавиатуре ниже 👇", "Hammasi — quyidagi tugmalarda 👇")}</footer>`;
   await sendRich(token, chatId, rich, text, { reply_markup: keyboard });
 }
 
@@ -2402,7 +2424,7 @@ app.post("/club-bot", async (req, res) => {
         L(lang,
           "✅ Спасибо! Карточка создана — бонусы копятся с каждого визита.",
           "✅ Rahmat! Karta ochildi — har tashrifda bonus to'planadi."),
-        { reply_markup: menuFor(userRole, lang) },
+        { reply_markup: menuFor(userRole, lang), ...(chatId > 0 ? { message_effect_id: EFFECT_PARTY } : {}) },
       );
       if (pending?.payload?.next === "book") {
         await clientStartBooking(sb, c, token, chatId, tgId, lang);
@@ -2560,6 +2582,12 @@ app.post("/club-bot", async (req, res) => {
       }
       if (data === "wb:book") {
         await clientStartBooking(sb, c, token, chatId, tgId, lang);
+        return res.send("ok");
+      }
+      // Buttons inside rich messages: same as tapping that keyboard button.
+      if (/^wb:(bonus|me|clip|rival|invite)$/.test(data)) {
+        const label = clientLabel(data.slice(3) as ClientAction, lang);
+        await handleText(sb, c, token, chatId, tgId, userRole, label, lang, firstName);
         return res.send("ok");
       }
 
