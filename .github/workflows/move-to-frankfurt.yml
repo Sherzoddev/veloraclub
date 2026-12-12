@@ -1,0 +1,152 @@
+# Moves the club database from Sydney (aatriitpqpwhdcehjzip) to Frankfurt
+# (mgsykcsjfxmypbcwixgf): Sydney is ~12 000 km from Tashkent, every request of
+# the cash desk crossed it twice.
+#
+# Started by hand (Actions -> "Move database to Frankfurt" -> Run workflow):
+#   check - only checks the keys and takes a copy of the old database
+#           (nothing is written anywhere);
+#   move  - copies everything into the NEW project: roles, tables, data,
+#           sign-ins (auth), Storage files, Edge Functions, cron jobs, then
+#           points links at the new project. The old project is not changed.
+#
+# Secrets (Settings -> Secrets and variables -> Actions):
+#   SUPABASE_ACCESS_TOKEN - supabase.com/dashboard/account/tokens
+#   OLD_DB_URL / NEW_DB_URL - "Connect" -> Session pooler connection string of
+#                             each project, with its database password.
+name: Move database to Frankfurt
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "check = only test; move = copy everything to Frankfurt"
+        type: choice
+        options: [check, move]
+        default: check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: move-to-frankfurt
+  cancel-in-progress: false
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OLD_REF: aatriitpqpwhdcehjzip
+      NEW_REF: mgsykcsjfxmypbcwixgf
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      OLD_DB_URL: ${{ secrets.OLD_DB_URL }}
+      NEW_DB_URL: ${{ secrets.NEW_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The keys are there
+        run: |
+          for k in SUPABASE_ACCESS_TOKEN OLD_DB_URL NEW_DB_URL; do
+            if [ -z "${!k}" ]; then echo "::error::Secret $k is not set"; exit 1; fi
+          done
+          case "$OLD_DB_URL" in *"$OLD_REF"*) ;; *) echo "::error::OLD_DB_URL is not the Sydney project"; exit 1;; esac
+          case "$NEW_DB_URL" in *"$NEW_REF"*) ;; *) echo "::error::NEW_DB_URL is not the Frankfurt project"; exit 1;; esac
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: psql 17
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+          psql --version
+
+      - name: Both databases answer
+        run: |
+          psql "$OLD_DB_URL" -Atc "select 'old: ' || count(*) || ' clubs' from public.clubs"
+          psql "$NEW_DB_URL" -Atc "select 'new: ' || count(*) || ' tables in public' from pg_tables where schemaname = 'public'"
+
+      - name: Copy of the old database
+        run: |
+          supabase db dump --db-url "$OLD_DB_URL" -f roles.sql --role-only
+          supabase db dump --db-url "$OLD_DB_URL" -f schema.sql
+          supabase db dump --db-url "$OLD_DB_URL" -f data.sql --use-copy --data-only \
+            -x "storage.buckets_vectors" -x "storage.vector_indexes"
+          ls -la *.sql
+          echo "tables with data: $(grep -c '^COPY ' data.sql)"
+
+      - name: The new project is still empty
+        if: inputs.step == 'move'
+        run: |
+          n=$(psql "$NEW_DB_URL" -Atc "select count(*) from pg_tables where schemaname = 'public'")
+          if [ "$n" != "0" ]; then
+            echo "::error::The new project already has $n tables: it was moved before. Nothing is done."
+            exit 1
+          fi
+
+      - name: Restore into Frankfurt (all or nothing)
+        if: inputs.step == 'move'
+        run: |
+          # A role the CLI makes for itself: granting it fails and is not needed.
+          sed -i '/cli_login_postgres/ s/^/-- /' roles.sql
+          psql --single-transaction --variable ON_ERROR_STOP=1 \
+            --file roles.sql \
+            --file schema.sql \
+            --command 'SET session_replication_role = replica' \
+            --file data.sql \
+            --dbname "$NEW_DB_URL"
+
+      - name: Links, realtime, functions point at Frankfurt
+        if: inputs.step == 'move'
+        run: |
+          psql --variable ON_ERROR_STOP=1 -v old="$OLD_REF" -v new="$NEW_REF" \
+            -f scripts/move/after.sql --dbname "$NEW_DB_URL"
+
+      - name: Cron jobs
+        if: inputs.step == 'move'
+        run: |
+          psql "$OLD_DB_URL" -At -c "select format('select cron.schedule(%L, %L, %L);', jobname, schedule,
+              replace(command, '$OLD_REF', '$NEW_REF')) from cron.job where active order by jobid" > cron.sql
+          echo "jobs: $(wc -l < cron.sql)"
+          psql --variable ON_ERROR_STOP=1 --dbname "$NEW_DB_URL" \
+            -c "select cron.unschedule(jobname) from cron.job" -f cron.sql
+          psql "$NEW_DB_URL" -Atc "select jobname || ' ' || schedule from cron.job order by jobid"
+
+      - name: Storage files
+        if: inputs.step == 'move'
+        run: |
+          key() { supabase projects api-keys --project-ref "$1" -o json | jq -r '.[] | select(.name=="service_role") | .api_key'; }
+          OLD_SERVICE_KEY=$(key "$OLD_REF"); NEW_SERVICE_KEY=$(key "$NEW_REF")
+          echo "::add-mask::$OLD_SERVICE_KEY"; echo "::add-mask::$NEW_SERVICE_KEY"
+          [ -n "$OLD_SERVICE_KEY" ] && [ -n "$NEW_SERVICE_KEY" ] || { echo "::error::no service keys"; exit 1; }
+          mkdir -p /tmp/storage && cp scripts/move/copy_storage.mjs /tmp/storage/ && cd /tmp/storage
+          npm init -y >/dev/null && npm install --silent @supabase/supabase-js@2
+          OLD_URL="https://$OLD_REF.supabase.co" NEW_URL="https://$NEW_REF.supabase.co" \
+          OLD_SERVICE_KEY="$OLD_SERVICE_KEY" NEW_SERVICE_KEY="$NEW_SERVICE_KEY" node copy_storage.mjs
+
+      - name: Edge Functions (as they run in Sydney now)
+        if: inputs.step == 'move'
+        run: |
+          mkdir -p /tmp/fn && cd /tmp/fn && mkdir -p supabase/functions
+          supabase functions list --project-ref "$OLD_REF" -o json > list.json
+          jq -r '.[] | "\(.slug) \(.verify_jwt)"' list.json | while read -r slug jwt; do
+            echo "== $slug (verify_jwt=$jwt)"
+            supabase functions download "$slug" --project-ref "$OLD_REF"
+            flag=""; [ "$jwt" = "false" ] && flag="--no-verify-jwt"
+            supabase functions deploy "$slug" --project-ref "$NEW_REF" $flag --use-api \
+              || supabase functions deploy "$slug" --project-ref "$NEW_REF" $flag
+          done
+          supabase functions list --project-ref "$NEW_REF"
+
+      - name: Counts, old vs new
+        if: inputs.step == 'move'
+        run: |
+          q="select (select count(*) from public.clubs) clubs, (select count(*) from public.customers) customers,
+             (select count(*) from public.orders) orders, (select count(*) from public.payments) payments,
+             (select count(*) from public.game_sessions) sessions, (select count(*) from auth.users) users,
+             (select count(*) from storage.objects) files"
+          echo "old: $(psql "$OLD_DB_URL" -Atc "$q")"
+          echo "new: $(psql "$NEW_DB_URL" -Atc "$q")"
