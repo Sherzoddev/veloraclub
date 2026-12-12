@@ -282,7 +282,20 @@ const yearArtCache = new Map<string, string>();
 async function yearArt(file: string): Promise<string> {
   const cached = yearArtCache.get(file);
   if (cached) return cached;
-  const bytes = new Uint8Array(await (await fetch(new URL(`./assets/${file}`, import.meta.url))).arrayBuffer());
+  // Next to this module first; the deployed bundle may not ship the asset,
+  // so fall back to the repository copy.
+  const load = async (u: URL | string) => {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error(`${r.status} ${u}`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  let bytes: Uint8Array;
+  try {
+    bytes = await load(new URL(`./assets/${file}`, import.meta.url));
+  } catch (e) {
+    console.error("year art (local)", e);
+    bytes = await load(`https://raw.githubusercontent.com/Sherzoddev/veloraclub/main/supabase/functions/club-bot/assets/${file}`);
+  }
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   const uri = `data:image/jpeg;base64,${btoa(bin)}`;
