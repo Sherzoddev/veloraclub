@@ -11,7 +11,10 @@ from pathlib import Path
 
 from . import secrets_store
 
-DEFAULT_SUPABASE_URL = "https://aatriitpqpwhdcehjzip.supabase.co"
+DEFAULT_SUPABASE_URL = "https://mgsykcsjfxmypbcwixgf.supabase.co"
+# The project before the move to Frankfurt (December 2026): a saved address of
+# it is moved to the new one when the settings are read.
+OLD_SUPABASE_URL = "https://aatriitpqpwhdcehjzip.supabase.co"
 FILE_NAME = "settings.json"
 SETTINGS_VERSION = 4
 
@@ -85,6 +88,8 @@ class Settings:
         d = cls()
         d.bot_token = secrets_store.unprotect(str(data.get("bot_token", "")))
         d.supabase_url = str(data.get("supabase_url") or DEFAULT_SUPABASE_URL)
+        if d.supabase_url.rstrip("/") == OLD_SUPABASE_URL:
+            d.supabase_url = DEFAULT_SUPABASE_URL
         d.cameras = [
             CameraSettings(
                 id=str(c.get("id") or uuid.uuid4().hex[:8]),

@@ -1,2 +1,2 @@
-const supabaseUrl = 'https://aatriitpqpwhdcehjzip.supabase.co';
-const supabasePublishableKey = 'sb_publishable_Py374mJ-TiEIpf2K6vn30g_LGRrjOCn';
+const supabaseUrl = 'https://mgsykcsjfxmypbcwixgf.supabase.co';
+const supabasePublishableKey = 'sb_publishable_wsBZppCTP7aPacWsGXy8tg_u8h9QPRT';

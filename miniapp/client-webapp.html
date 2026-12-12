@@ -264,11 +264,11 @@ function setupTelegram(){
 setupTelegram();
 window.addEventListener('telegram-sdk-ready',()=>{setupTelegram();if(!state.boot)bootstrap(false)});
 window.addEventListener('icons-ready',()=>icons());
-const API='https://aatriitpqpwhdcehjzip.supabase.co/functions/v1/client-webapp?forceFunctionRegion=ap-southeast-2';
+const API='https://mgsykcsjfxmypbcwixgf.supabase.co/functions/v1/client-webapp?forceFunctionRegion=eu-central-1';
 const params=new URLSearchParams(location.search),clubId=params.get('c')||'';
 // The club logo the desktop app uploads (Settings → Chek) always lands at this
 // path; the <img> hides itself when a club has none.
-const CLUB_LOGO=`https://aatriitpqpwhdcehjzip.supabase.co/storage/v1/object/public/club-assets/${clubId}/receipt_logo.png`;const logoImg=cls=>`<img class="${cls}" src="${CLUB_LOGO}" alt="" onload="this.parentNode.classList.add('has-logo')" onerror="this.remove()">`;
+const CLUB_LOGO=`https://mgsykcsjfxmypbcwixgf.supabase.co/storage/v1/object/public/club-assets/${clubId}/receipt_logo.png`;const logoImg=cls=>`<img class="${cls}" src="${CLUB_LOGO}" alt="" onload="this.parentNode.classList.add('has-logo')" onerror="this.remove()">`;
 const state={boot:null,resources:[],bookings:[],history:[],notifications:[],chat:[],tab:'home',family:'ALL',date:0,slot:null,resource:null,duration:60};
 const BOOT_CACHE=`velora.boot.${clubId}`;
 const icons=()=>window.lucide?.createIcons({attrs:{'stroke-width':1.8}});const money=n=>Math.round(Number(n||0)).toLocaleString('ru-RU');

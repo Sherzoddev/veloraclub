@@ -86,3 +86,12 @@ def test_a_later_choice_of_hours_is_kept(tmp_path):
 def test_an_old_value_other_than_the_default_is_left_alone(tmp_path):
     (tmp_path / st.FILE_NAME).write_text(json.dumps({"version": 3, "keep_hours": 72}), encoding="utf-8")
     assert st.load(tmp_path).keep_hours == 72
+
+
+def test_the_sydney_address_moves_to_frankfurt():
+    from velora_vision.settings import DEFAULT_SUPABASE_URL, OLD_SUPABASE_URL, Settings
+    assert "mgsykcsjfxmypbcwixgf" in DEFAULT_SUPABASE_URL
+    assert Settings.from_json({"supabase_url": OLD_SUPABASE_URL}).supabase_url == DEFAULT_SUPABASE_URL
+    assert Settings.from_json({"supabase_url": OLD_SUPABASE_URL + "/"}).supabase_url == DEFAULT_SUPABASE_URL
+    other = "https://example.supabase.co"
+    assert Settings.from_json({"supabase_url": other}).supabase_url == other
