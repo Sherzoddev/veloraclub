@@ -664,10 +664,10 @@ async function showLangPicker(token: string, chatId: number, lang: Lang) {
 
 async function adminHall(sb: SupabaseClient, club: Club, token: string, chatId: number) {
   const { data, error } = await sb.rpc("bot_resource_board", { p_club_id: club.club_id });
-  if (error) return void send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
+  if (error) return void await send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
   const list = (data ?? []) as Array<Record<string, unknown>>;
   if (list.length === 0) {
-    return void send(token, chatId, "🎮 Мест пока нет — добавьте их в программе.", { reply_markup: adminKeyboard });
+    return void await send(token, chatId, "🎮 Мест пока нет — добавьте их в программе.", { reply_markup: adminKeyboard });
   }
 
   const free = list.filter((r) => r.is_free).length;
@@ -688,7 +688,7 @@ async function adminBookings(sb: SupabaseClient, club: Club, token: string, chat
   const { data } = await sb.rpc("bot_admin_snapshot", { p_club_id: club.club_id });
   const list = (data?.upcoming ?? []) as Array<Record<string, unknown>>;
   if (list.length === 0) {
-    return void send(token, chatId, "📅 Ближайших броней нет.", { reply_markup: adminKeyboard });
+    return void await send(token, chatId, "📅 Ближайших броней нет.", { reply_markup: adminKeyboard });
   }
   // A tap picks one booking (bpick:<id>, handled below) instead of dumping
   // every booking as plain text with no way to act on any single one --
@@ -710,7 +710,7 @@ async function adminBookings(sb: SupabaseClient, club: Club, token: string, chat
 async function adminBookingDetail(sb: SupabaseClient, club: Club, token: string, chatId: number, reservationId: string) {
   const ctx = await reservationContext(sb, club.club_id, reservationId);
   if (!ctx) {
-    return void send(token, chatId, "Эта бронь не найдена.", { reply_markup: adminKeyboard });
+    return void await send(token, chatId, "Эта бронь не найдена.", { reply_markup: adminKeyboard });
   }
   await send(
     token, chatId,
@@ -734,9 +734,9 @@ async function adminTop(sb: SupabaseClient, club: Club, token: string, chatId: n
     .eq("club_id", club.club_id)
     .order("total_spent", { ascending: false })
     .limit(10);
-  if (error) return void send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
+  if (error) return void await send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
   const list = data ?? [];
-  if (list.length === 0) return void send(token, chatId, "🏆 Клиентов пока нет.", { reply_markup: adminKeyboard });
+  if (list.length === 0) return void await send(token, chatId, "🏆 Клиентов пока нет.", { reply_markup: adminKeyboard });
 
   const text = list
     .map((c: Record<string, unknown>, i: number) =>
@@ -897,7 +897,7 @@ async function showShiftReport(
 ) {
   const { from, to } = shiftBounds(shift);
   const { data, error } = await sb.rpc("bot_period_report", { p_club_id: club.club_id, p_from: from, p_to: to });
-  if (error) return void send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
+  if (error) return void await send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
 
   const text =
     `📈 <b>Отчёт за смену</b>\n` +
@@ -917,7 +917,7 @@ async function showShiftReport(
 
 async function showCurrentShiftReport(sb: SupabaseClient, club: Club, token: string, chatId: number) {
   const [latest] = await recentShifts(sb, club.club_id, 1);
-  if (!latest) return void send(token, chatId, "Смен пока не было.", { reply_markup: adminKeyboard });
+  if (!latest) return void await send(token, chatId, "Смен пока не было.", { reply_markup: adminKeyboard });
   const note = latest.status === "OPEN" ? "" : "Сейчас смена не открыта — показана последняя закрытая.";
   await showShiftReport(sb, club, token, chatId, latest, note);
 }
@@ -926,7 +926,7 @@ async function showPreviousShiftReport(sb: SupabaseClient, club: Club, token: st
   const { data } = await sb.from("cash_shifts").select(SHIFT_SELECT)
     .eq("club_id", club.club_id).neq("status", "OPEN")
     .order("opened_at", { ascending: false }).limit(1).maybeSingle();
-  if (!data) return void send(token, chatId, "Закрытых смен пока нет.", { reply_markup: adminKeyboard });
+  if (!data) return void await send(token, chatId, "Закрытых смен пока нет.", { reply_markup: adminKeyboard });
   await showShiftReport(sb, club, token, chatId, data as unknown as ShiftRow);
 }
 
@@ -943,7 +943,7 @@ async function sendShiftPicker(token: string, chatId: number, title: string, shi
 
 async function showShiftList(sb: SupabaseClient, club: Club, token: string, chatId: number) {
   const shifts = await recentShifts(sb, club.club_id, 10);
-  if (shifts.length === 0) return void send(token, chatId, "Смен пока не было.", { reply_markup: adminKeyboard });
+  if (shifts.length === 0) return void await send(token, chatId, "Смен пока не было.", { reply_markup: adminKeyboard });
   await sendShiftPicker(token, chatId, "📋 <b>Последние смены</b>\n\nВыберите смену:", shifts, club.timezone);
 }
 
@@ -959,7 +959,7 @@ async function showShiftsForDay(
   const shifts = (data ?? []) as unknown as ShiftRow[];
   if (shifts.length === 1) return showShiftReport(sb, club, token, chatId, shifts[0]);
   if (shifts.length === 0) {
-    return void send(token, chatId, `${fmtDateRu(y, mo, d)} смена не открывалась.`, {
+    return void await send(token, chatId, `${fmtDateRu(y, mo, d)} смена не открывалась.`, {
       reply_markup: {
         inline_keyboard: [[
           { text: "🗓 Другой день", callback_data: `calnav:${y}-${pad(mo)}` },
@@ -1021,10 +1021,10 @@ async function showTopProducts(sb: SupabaseClient, club: Club, token: string, ch
   const { data, error } = await sb.rpc("bot_top_products", {
     p_club_id: club.club_id, p_from: from.toISOString(), p_to: to.toISOString(), p_limit: 15,
   });
-  if (error) return void send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
+  if (error) return void await send(token, chatId, `⚠️ Ошибка: ${error.message}`, { reply_markup: adminKeyboard });
   const list = (data ?? []) as Array<Record<string, unknown>>;
   if (list.length === 0) {
-    return void send(token, chatId, "За последние 30 дней продаж не было.", { reply_markup: adminKeyboard });
+    return void await send(token, chatId, "За последние 30 дней продаж не было.", { reply_markup: adminKeyboard });
   }
   const text = list
     .map((p, i) => `${medal(i)} <b>${p.product_name}</b> — ${p.quantity} шт · ${money(Number(p.revenue))} ${club.currency_suffix}`)
@@ -1040,7 +1040,7 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
     sb.rpc("bot_resource_board", { p_club_id: club.club_id }),
   ]);
   if (!open) {
-    return void send(
+    return void await send(
       token, chatId,
       L(lang, "🌙 Клуб сейчас закрыт — свободные столы появятся, когда клуб откроется.",
         "🌙 Klub hozir yopiq — klub ochilganda bo'sh joylar ko'rinadi."),
@@ -1049,7 +1049,7 @@ async function clientTables(sb: SupabaseClient, club: Club, token: string, chatI
   }
   const all = (data ?? []) as Array<Record<string, unknown>>;
   if (all.length === 0) {
-    return void send(token, chatId, L(lang, "Мест пока нет 🙁", "Hozircha joy yo'q 🙁"), {
+    return void await send(token, chatId, L(lang, "Мест пока нет 🙁", "Hozircha joy yo'q 🙁"), {
       reply_markup: clientKeyboardFor(lang, club.club_id),
     });
   }
@@ -1151,7 +1151,7 @@ async function clientClipStart(sb: SupabaseClient, club: Club, token: string, ch
   await setPending(sb, club.club_id, tgId, null);
   const tables = await clipTables(sb, club.club_id, 0);
   if (!tables.length) {
-    return void send(token, chatId, L(lang,
+    return void await send(token, chatId, L(lang,
       "🎬 <b>Мои удары</b>\n\nСкоро здесь можно будет получить видео своего удара из записи камеры. Сейчас камеры ещё подключаются — загляните позже 🙌",
       "🎬 <b>Mening zarbalarim</b>\n\nTez orada kamera yozuvidan o'z zarbangiz videosini olish mumkin bo'ladi. Hozir kameralar ulanmoqda — keyinroq kiring 🙌"), { reply_markup: clientKeyboardFor(lang, club.club_id) });
   }
@@ -1177,7 +1177,7 @@ async function clientBonus(sb: SupabaseClient, club: Club, token: string, chatId
       .gt("expires_at", new Date().toISOString()).order("expires_at").limit(3),
   ]);
   if (!data?.ok) {
-    return void send(
+    return void await send(
       token, chatId,
       L(lang,
         "Чтобы копить бонусы, отправьте свой номер — так кассир узнает вас на кассе.",
@@ -1452,7 +1452,7 @@ async function clientYear(sb: SupabaseClient, club: Club, token: string, chatId:
     sb.from("club_bots").select("bot_username").eq("club_id", club.club_id).eq("active", true).limit(1).maybeSingle(),
   ]);
   if (!data?.ok) {
-    return void send(token, chatId, L(lang,
+    return void await send(token, chatId, L(lang,
       "Чтобы увидеть свой год в клубе, сначала заведите карту — отправьте номер кнопкой ниже.",
       "Klubdagi yilingizni ko'rish uchun avval karta oching — raqamingizni quyidagi tugma bilan yuboring."),
       { reply_markup: contactKeyboardFor(lang) });
@@ -1530,14 +1530,14 @@ async function clientReferral(sb: SupabaseClient, club: Club, token: string, cha
     sb.from("customer_referrals").select("status,reward_amount,referrer_customer_id").eq("club_id", club.club_id),
   ]);
   if (!card?.ok) {
-    return void send(
+    return void await send(
       token, chatId,
       L(lang, "Сначала отправьте номер, чтобы создать клубную карту.", "Avval klub kartasini yaratish uchun raqamingizni yuboring."),
       { reply_markup: contactKeyboardFor(lang) },
     );
   }
   const username = String(bot?.bot_username ?? "");
-  if (!username) return void send(token, chatId, "Бот клуба ещё не настроен.", { reply_markup: clientKeyboardFor(lang, club.club_id) });
+  if (!username) return void await send(token, chatId, "Бот клуба ещё не настроен.", { reply_markup: clientKeyboardFor(lang, club.club_id) });
   const own = (rows ?? []).filter((row: any) => row.referrer_customer_id === card.id);
   const rewarded = own.filter((row: any) => row.status === "REWARDED");
   const total = rewarded.reduce((sum: number, row: any) => sum + Number(row.reward_amount ?? 0), 0);
@@ -1561,7 +1561,7 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
     sb.rpc("bot_player_card", { p_club_id: club.club_id, p_tg_id: tgId }),
   ]);
   if (!open) {
-    return void send(
+    return void await send(
       token, chatId,
       L(lang, "🌙 Клуб сейчас закрыт — бронирование недоступно.", "🌙 Klub hozir yopiq — band qilish mavjud emas."),
       { reply_markup: clientKeyboardFor(lang, club.club_id) },
@@ -1570,7 +1570,7 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
 
   if (!card?.ok) {
     await setPending(sb, club.club_id, tgId, "await_contact", { next: "book" });
-    return void send(
+    return void await send(
       token,
       chatId,
       L(lang,
@@ -1583,7 +1583,7 @@ async function clientStartBooking(sb: SupabaseClient, club: Club, token: string,
   const { data } = await sb.rpc("bot_resource_board", { p_club_id: club.club_id });
   const list = (data ?? []) as Array<Record<string, unknown>>;
   if (list.length === 0) {
-    return void send(token, chatId, L(lang, "Мест пока нет 🙁", "Hozircha joy yo'q 🙁"), { reply_markup: clientKeyboardFor(lang) });
+    return void await send(token, chatId, L(lang, "Мест пока нет 🙁", "Hozircha joy yo'q 🙁"), { reply_markup: clientKeyboardFor(lang) });
   }
 
   const tz = club.timezone;
@@ -1645,7 +1645,7 @@ async function askBusyChoice(
 ) {
   const { data } = await sb.rpc("bot_resource_board", { p_club_id: club.club_id });
   const r = ((data ?? []) as Array<Record<string, unknown>>).find((x) => x.id === resourceId);
-  if (!r) return void send(token, chatId, L(lang, "Этот стол не найден.", "Bu joy topilmadi."), { reply_markup: clientKeyboardFor(lang, club.club_id) });
+  if (!r) return void await send(token, chatId, L(lang, "Этот стол не найден.", "Bu joy topilmadi."), { reply_markup: clientKeyboardFor(lang, club.club_id) });
   const tz = club.timezone;
   const now = resvNow(r);
   const lines: string[] = [];
@@ -1680,7 +1680,7 @@ async function joinWaitlist(
     sb.rpc("bot_player_card", { p_club_id: club.club_id, p_tg_id: tgId }),
   ]);
   if (!open) {
-    return void send(
+    return void await send(
       token, chatId,
       L(lang, "🌙 Клуб сейчас закрыт — очередь недоступна.", "🌙 Klub hozir yopiq — navbat mavjud emas."),
       { reply_markup: clientKeyboardFor(lang, club.club_id) },
@@ -1688,7 +1688,7 @@ async function joinWaitlist(
   }
 
   if (!card?.ok || !card?.id) {
-    return void send(
+    return void await send(
       token, chatId,
       L(lang,
         "Не нашли вашу карточку — отправьте номер телефона кнопкой ниже.",
@@ -1699,7 +1699,7 @@ async function joinWaitlist(
   const { error } = await sb.rpc("waitlist_join", { p_club_id: club.club_id, p_customer_id: card.id, p_resource_family: family });
   if (error) {
     const already = error.message?.includes("ALREADY_WAITING");
-    return void send(
+    return void await send(
       token, chatId,
       already
         ? L(lang,
@@ -2055,14 +2055,14 @@ async function showMatchBoard(sb: SupabaseClient, club: Club, token: string, cha
   const customer = await requireMatchCustomer(sb, club, token, chatId, tgId, lang);
   if (!customer) return;
   const { data: board, error } = await sb.rpc("match_board", { p_club_id: club.club_id, p_customer_id: customer.id });
-  if (error) return void send(token, chatId, `⚠️ ${error.message}`, { reply_markup: clientKeyboardFor(lang) });
+  if (error) return void await send(token, chatId, `⚠️ ${error.message}`, { reply_markup: clientKeyboardFor(lang) });
   const tz = club.timezone;
 
   if (board?.mine) {
     const m = board.mine;
     const level = (MATCH_LEVELS[m.level] ?? MATCH_LEVELS.MIDDLE)[lang];
     if (m.status === "MATCHED" && m.opponent) {
-      return void send(token, chatId,
+      return void await send(token, chatId,
         L(lang,
           `🎉 <b>Соперник найден</b>\n\n👤 <b>${esc(m.opponent.name)}</b>\n🕗 ${matchWhen(m.play_at, tz, lang)} · ${level}`,
           `🎉 <b>Raqib topildi</b>\n\n👤 <b>${esc(m.opponent.name)}</b>\n🕗 ${matchWhen(m.play_at, tz, lang)} · ${level}`),
@@ -2071,7 +2071,7 @@ async function showMatchBoard(sb: SupabaseClient, club: Club, token: string, cha
           [{ text: L(lang, "❌ Отменить игру", "❌ O'yinni bekor qilish"), callback_data: `mtc:${m.id}` }],
         ] } });
     }
-    return void send(token, chatId,
+    return void await send(token, chatId,
       L(lang,
         `⏳ <b>Ищем вам соперника…</b>\n\n🕗 ${matchWhen(m.play_at, tz, lang)} · ${level}\nЗаявку видят все игроки клуба — как только кто-то нажмёт «Сыграю!», сразу сообщу.`,
         `⏳ <b>Sizga raqib qidiryapmiz…</b>\n\n🕗 ${matchWhen(m.play_at, tz, lang)} · ${level}\nSo'rovni klubning barcha o'yinchilari ko'radi — kimdir «O'ynayman!» ni bossa, darhol xabar beraman.`),
@@ -2083,7 +2083,7 @@ async function showMatchBoard(sb: SupabaseClient, club: Club, token: string, cha
 
   if (board?.playing) {
     const p = board.playing;
-    return void send(token, chatId,
+    return void await send(token, chatId,
       L(lang,
         `✅ <b>Вы играете</b>\n\n👤 Соперник: <b>${esc(p.creator.name)}</b>\n🕗 ${matchWhen(p.play_at, tz, lang)}`,
         `✅ <b>Siz o'ynaysiz</b>\n\n👤 Raqib: <b>${esc(p.creator.name)}</b>\n🕗 ${matchWhen(p.play_at, tz, lang)}`),
@@ -2335,7 +2335,7 @@ async function giftAmount(sb: SupabaseClient, club: Club, token: string, chatId:
   const digits = raw.replace(/[\s.,']/g, "");
   const amount = /^\d+$/.test(digits) ? Number(digits) : NaN;
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > GIFT_MAX) {
-    return void send(token, chatId, `Напишите сумму числом от 1 до ${money(GIFT_MAX)}, например <b>5000</b>.`, {
+    return void await send(token, chatId, `Напишите сумму числом от 1 до ${money(GIFT_MAX)}, например <b>5000</b>.`, {
       reply_markup: giftCancelKeyboard,
     });
   }
@@ -2351,10 +2351,10 @@ async function giftPreview(
   sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, amount: number, message: string,
 ) {
   if (!message) {
-    return void send(token, chatId, "Нужен текст — напишите сообщение для клиентов.", { reply_markup: giftCancelKeyboard });
+    return void await send(token, chatId, "Нужен текст — напишите сообщение для клиентов.", { reply_markup: giftCancelKeyboard });
   }
   if (message.length > 900) {
-    return void send(token, chatId, `Текст слишком длинный (${message.length} символов) — сократите до 900.`, {
+    return void await send(token, chatId, `Текст слишком длинный (${message.length} символов) — сократите до 900.`, {
       reply_markup: giftCancelKeyboard,
     });
   }
@@ -2391,7 +2391,7 @@ async function runGift(
   });
   if (error) throw error;
   if (!data?.ok) {
-    return void send(token, chatId, `⚠️ ${GIFT_REASONS[data?.reason] ?? "Не удалось начислить бонус."}`, { reply_markup: adminKeyboard });
+    return void await send(token, chatId, `⚠️ ${GIFT_REASONS[data?.reason] ?? "Не удалось начислить бонус."}`, { reply_markup: adminKeyboard });
   }
   const recipients = (data.recipients ?? []) as Array<{ telegram_id: number; bonus_points: number; lang: Lang }>;
   await send(
@@ -2471,10 +2471,10 @@ async function adminIdeas(sb: SupabaseClient, club: Club, token: string, chatId:
   const { data, error } = await sb.rpc("bot_poll_results", { p_club_id: club.club_id });
   if (error) {
     console.error("poll results", error);
-    return void send(token, chatId, "⚠️ Не удалось получить идеи — попробуйте ещё раз.", { reply_markup: adminKeyboard });
+    return void await send(token, chatId, "⚠️ Не удалось получить идеи — попробуйте ещё раз.", { reply_markup: adminKeyboard });
   }
   if (!data?.ok) {
-    return void send(token, chatId, "💡 Опросов пока не было.", { reply_markup: adminKeyboard });
+    return void await send(token, chatId, "💡 Опросов пока не было.", { reply_markup: adminKeyboard });
   }
   const ideas: Array<{ who: string; idea: string }> = Array.isArray(data.ideas) ? data.ideas : [];
   const date = data.sent_at
@@ -2484,7 +2484,7 @@ async function adminIdeas(sb: SupabaseClient, club: Club, token: string, chatId:
     `💡 <b>Идеи клиентов</b>\n${DIVIDER}\n` +
     `Опрос от ${date}: получили <b>${data.delivered}</b>, написали <b>${data.people}</b> чел., идей <b>${ideas.length}</b>`;
   if (ideas.length === 0) {
-    return void send(token, chatId, `${head}\n\nПока никто не написал.`, { reply_markup: adminKeyboard });
+    return void await send(token, chatId, `${head}\n\nПока никто не написал.`, { reply_markup: adminKeyboard });
   }
   // newest first; as many messages as the answers need
   const lines = ideas.map((i) => `• <b>${esc(i.who)}</b>: ${esc(i.idea)}`);
@@ -2571,7 +2571,7 @@ async function handleText(
   sb: SupabaseClient, club: Club, token: string, chatId: number, tgId: number, role: string, text: string,
   lang: Lang, firstName: string, replyTo: any = null, isEdit = false,
 ) {
-  if (/^\/year(@\w+)?$/.test(text)) return void clientYear(sb, club, token, chatId, tgId, lang);
+  if (/^\/year(@\w+)?$/.test(text)) return void await clientYear(sb, club, token, chatId, tgId, lang);
   if (text.startsWith("/start") || text === "/menu") {
     // Clearing pending state doesn't affect the menu reply -- run it
     // alongside instead of making the user wait an extra round trip.
@@ -2600,43 +2600,43 @@ async function handleText(
   const replyTarget = chatTargetOfReply(replyTo);
   if (replyTarget?.kind === "admin" && role === "ADMIN") {
     const customer = await chatCustomerById(sb, club.club_id, replyTarget.customerId);
-    if (customer) return void adminChatSend(sb, club, token, chatId, tgId, customer, text);
+    if (customer) return void await adminChatSend(sb, club, token, chatId, tgId, customer, text);
   }
   if (replyTarget?.kind === "match") {
-    return void matchSend(sb, club, token, chatId, tgId, lang, replyTarget.matchId, text);
+    return void await matchSend(sb, club, token, chatId, tgId, lang, replyTarget.matchId, text);
   }
   if (replyTarget?.kind === "client") {
     const customer = await chatCustomerByTg(sb, club.club_id, tgId);
-    if (customer) return void clientChatSend(sb, club, token, chatId, tgId, customer, text, lang);
+    if (customer) return void await clientChatSend(sb, club, token, chatId, tgId, customer, text, lang);
   }
 
   if (role === "ADMIN") {
     switch (text) {
-      case ADMIN.hall: return void adminHall(sb, club, token, chatId);
-      case ADMIN.bookings: return void adminBookings(sb, club, token, chatId);
-      case ADMIN.top: return void adminTop(sb, club, token, chatId);
-      case ADMIN.stats: return void adminStats(sb, club, token, chatId);
-      case ADMIN.broadcast: return void startBroadcast(sb, club, token, chatId, tgId);
-      case ADMIN.gift: return void startGift(sb, club, token, chatId, tgId);
-      case ADMIN.ideas: return void adminIdeas(sb, club, token, chatId);
+      case ADMIN.hall: return void await adminHall(sb, club, token, chatId);
+      case ADMIN.bookings: return void await adminBookings(sb, club, token, chatId);
+      case ADMIN.top: return void await adminTop(sb, club, token, chatId);
+      case ADMIN.stats: return void await adminStats(sb, club, token, chatId);
+      case ADMIN.broadcast: return void await startBroadcast(sb, club, token, chatId, tgId);
+      case ADMIN.gift: return void await startGift(sb, club, token, chatId, tgId);
+      case ADMIN.ideas: return void await adminIdeas(sb, club, token, chatId);
     }
   }
 
   const clientAction = clientActionFor(text);
   if (clientAction) {
     switch (clientAction) {
-      case "tables": return void clientTables(sb, club, token, chatId, lang);
-      case "bonus": return void clientBonus(sb, club, token, chatId, tgId, lang);
-      case "book": return void clientStartBooking(sb, club, token, chatId, tgId, lang);
-      case "invite": return void clientReferral(sb, club, token, chatId, tgId, lang);
-      case "lang": return void showLangPicker(token, chatId, lang);
-      case "rival": return void showMatchBoard(sb, club, token, chatId, tgId, lang);
-      case "clip": return void clientClipStart(sb, club, token, chatId, tgId, lang);
-      case "year": return void clientYear(sb, club, token, chatId, tgId, lang);
+      case "tables": return void await clientTables(sb, club, token, chatId, lang);
+      case "bonus": return void await clientBonus(sb, club, token, chatId, tgId, lang);
+      case "book": return void await clientStartBooking(sb, club, token, chatId, tgId, lang);
+      case "invite": return void await clientReferral(sb, club, token, chatId, tgId, lang);
+      case "lang": return void await showLangPicker(token, chatId, lang);
+      case "rival": return void await showMatchBoard(sb, club, token, chatId, tgId, lang);
+      case "clip": return void await clientClipStart(sb, club, token, chatId, tgId, lang);
+      case "year": return void await clientYear(sb, club, token, chatId, tgId, lang);
       case "me": {
         const { data } = await sb.rpc("bot_player_card", { p_club_id: club.club_id, p_tg_id: tgId });
         if (!data?.ok) {
-          return void send(
+          return void await send(
             token, chatId,
             L(lang, "Отправьте номер, чтобы завести карточку.", "Karta ochish uchun raqamingizni yuboring."),
             { reply_markup: contactKeyboardFor(lang) },
@@ -2706,7 +2706,7 @@ async function handleText(
   if (pending?.action === "book_time") {
     const m = text.match(/^(\d{1,2})[:. ](\d{2})$/);
     if (!m) {
-      return void send(token, chatId, L(lang, "Напишите время в формате 18:30", "Vaqtni 18:30 formatida yozing"), {
+      return void await send(token, chatId, L(lang, "Напишите время в формате 18:30", "Vaqtni 18:30 formatida yozing"), {
         reply_markup: clientKeyboardFor(lang),
       });
     }
@@ -2724,13 +2724,13 @@ async function handleText(
       pending.payload?.date && typeof pending.payload.date.y === "number" ? pending.payload.date : undefined,
     );
     if (!moment) {
-      return void send(token, chatId, L(lang,
+      return void await send(token, chatId, L(lang,
         "Напишите время так: 21:47.",
         "Vaqtni shunday yozing: 21:47."), {
         reply_markup: { force_reply: true, input_field_placeholder: "21:47" },
       });
     }
-    return void requestClip(sb, club, token, chatId, tgId, String(pending.payload?.resource_id ?? ""), moment, lang);
+    return void await requestClip(sb, club, token, chatId, tgId, String(pending.payload?.resource_id ?? ""), moment, lang);
   }
 
   if (pending?.action === "poll_idea") {
@@ -2798,7 +2798,7 @@ async function handleText(
     });
     if (ok === true) {
       userCache.delete(userKey(club.club_id, tgId));
-      return void send(token, chatId, "✅ Доступ администратора открыт.", { reply_markup: adminKeyboard });
+      return void await send(token, chatId, "✅ Доступ администратора открыт.", { reply_markup: adminKeyboard });
     }
   }
 
@@ -2806,7 +2806,7 @@ async function handleText(
   // thing to do in a chat -- rather than bouncing them back to the menu.
   if (role !== "ADMIN" && !text.startsWith("/")) {
     const customer = await chatCustomerByTg(sb, club.club_id, tgId);
-    if (customer) return void clientChatSend(sb, club, token, chatId, tgId, customer, text, lang);
+    if (customer) return void await clientChatSend(sb, club, token, chatId, tgId, customer, text, lang);
   }
 
   await showMenu(sb, club, token, chatId, role, lang, firstName);
