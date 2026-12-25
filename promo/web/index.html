@@ -1,7 +1,7 @@
 <!doctype html><meta charset=utf-8><link rel=stylesheet href="f/fonts.css"><style>
 *{box-sizing:border-box}body{margin:0;width:1080px;height:1920px;overflow:hidden;background:#000;font-family:Manrope,'Noto Color Emoji',sans-serif;position:relative}
 #bg{position:absolute;inset:0}#dim{position:absolute;inset:0;background:linear-gradient(#04100bcc,#04100b99 45%,#04100be6)}
-#girl{position:absolute}#phone{position:absolute;width:560px;height:990px;border-radius:64px;background:#0b0d0c;padding:14px;box-shadow:0 40px 90px #000a,0 0 0 2px #3b4a43;left:392px;top:336px}
+#girl{position:absolute}#phone{position:absolute;width:560px;height:990px;border-radius:64px;background:#0b0d0c;padding:14px;box-shadow:0 40px 90px #000a,0 0 0 2px #3b4a43;left:404px;top:336px}
 #scr{width:100%;height:100%;border-radius:51px;overflow:hidden;background:linear-gradient(160deg,#cfe3b4,#8fc3a0 60%,#7db7a4);position:relative}
 #hd{position:absolute;top:0;left:0;right:0;height:104px;background:#fff;z-index:5;display:flex;align-items:center;gap:16px;padding:20px 24px 0}
 #hd i{width:58px;height:58px;border-radius:50%;background:#111;color:#fff;display:grid;place-items:center;font:800 17px Unbounded;font-style:normal;border:3px solid #E8B64E}
@@ -17,7 +17,7 @@
 .bt .g{background:#31b545;color:#fff}.bt .p{background:#2f8fe8;color:#fff}.bt .r{background:#e5484d;color:#fff}
 .ph{border-radius:16px;overflow:hidden;margin:-6px -6px 12px;height:180px;background-size:cover;background-position:50% 45%}
 .hl{outline:5px solid #E8B64E;outline-offset:-3px}
-#chip{position:absolute;left:392px;width:560px;top:246px;text-align:center}#chip span{display:inline-block;background:#E8B64E;color:#1a1204;font:800 33px Manrope,'Noto Color Emoji';border-radius:20px;padding:13px 28px;white-space:nowrap}
+#chip{position:absolute;left:404px;width:560px;top:246px;text-align:center}#chip span{display:inline-block;background:#E8B64E;color:#1a1204;font:800 33px Manrope,'Noto Color Emoji';border-radius:20px;padding:13px 28px;white-space:nowrap}
 #cap{position:absolute;left:60px;right:60px;top:1366px;height:170px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 20px;text-align:center;font:800 74px/1.08 Manrope;color:#fff}
 #cap span{-webkit-text-stroke:14px #06120c;paint-order:stroke fill}#cap .on{color:#FFD25E}
 #big{position:absolute;left:0;right:0;text-align:center;color:#fff}#dot{position:absolute;width:64px;height:64px;border-radius:50%;background:#0007;border:4px solid #fff;z-index:9}
@@ -27,7 +27,7 @@
 <script src="girl.js"></script><script>
 const $=s=>document.querySelector(s), cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)), eo=x=>1-Math.pow(1-cl(x),3), io=x=>{x=cl(x);return x*x*(3-2*x)}, mix=(a,b,k)=>a+(b-a)*k;
 const lang=new URLSearchParams(location.search).get('l')||'ru', ru=lang==='ru', L=(a,b)=>ru?a:b;
-const WHO=new URLSearchParams(location.search).get('who')||'m',MSRC='model.png';let T,ctx=$('#bg').getContext('2d'),IM={},SC=[],SFX=[],PH=[],yrSVG='';
+const WHO=new URLSearchParams(location.search).get('who')||'v',MSRC='model.png';let T,ctx=$('#bg').getContext('2d'),IM={},SC=[],SFX=[],PH=[],yrSVG='';
 const load=u=>new Promise(r=>{const i=new Image;i.onload=()=>i.decode().then(()=>r(i));i.src=u});
 const seg=id=>T.segs.find(s=>s.id===id);
 // time of the word starting with prefix inside a segment
@@ -87,7 +87,13 @@ function bg(t){const h=seg('hello'),c=seg('club'),it=seg('intro');
  if(id.id==='end'){draw('p8.jpg',k,1.02,1.12);return .45}
  const j=o.indexOf(id.id);[()=>draw('p9.jpg',k,1.05,1.18),()=>draw('p8.jpg',k,1.05,1.16),()=>drawV(3,k*146,1.05),()=>draw('p10.jpg',k,1.05,1.2),()=>drawV(1,140+k*53,1.05),()=>draw('p9.jpg',k,1.25,1.1,.6,.4),()=>drawV(1,k*60,1.05),()=>draw('p10.jpg',k,1.2,1.05,.4,.6),()=>drawV(3,146-k*146,1.05)][j]();return 1}
 let last='';
-window.render=t=>{const d=bg(t);$('#dim').style.opacity=d;
+const PLAN={hello:[[1.6,4.1,.86]],club:[[7.7,5.4,1]],intro:[[1.5,8.4,.94]],tables:[[8.6,11.9,.85],[20.1,21.5,.8]],
+ book:[[1.7,4.2,1],[13,15.2,.75,1],[15.9,17,.6],[20.1,21.5,.7]],bonus:[[17.7,19.9,.8],[20.1,21.5,.8]],card:[[7.6,5.4,.95],[8.7,11.9,.8],[15.9,17,.6]],
+ rival:[[1.7,4,1],[15.9,17,.6],[20.1,21.5,.8]],clip:[[8.6,11.9,.85],[1.7,4.2,.9],[13,15.2,.75,1]],invite:[[20.1,21.5,.75],[17.7,19.9,.8]],year:[[1.6,4.2,.95],[8.6,11.9,.8],[15.9,17,.6]],end:[[1.6,7.8,.9],[20.1,21.5,.35]]};
+const LC=new Map;const ladyImg=f=>{f=cl(Math.round(f),0,538);if(!LC.has(f)){LC.set(f,load('lady/'+String(f).padStart(3,'0')+'.webp'));if(LC.size>40)LC.delete(LC.keys().next().value)}return LC.get(f)};
+function ladyAt(sg,q){const c=PLAN[sg];let i=0,t=q;for(;i<c.length;i++){const d=Math.abs(c[i][1]-c[i][0])/c[i][2];if(t<d||i===c.length-1){const [a,b,v,fl]=c[i],n=Math.abs(b-a);let u=Math.max(0,t*v);if(u>n)u=n-((u-n)%n)*.5;return{f:(a+(b>a?u:-u))*25,flip:!!fl,i,t}}t-=d}}
+
+window.render=async t=>{const d=bg(t);$('#dim').style.opacity=d;
  const id=T.segs.filter(s=>s.s-.12<=t).pop()||T.segs[0],sg=id.id,f=Math.round(t*30);const S=SC.find(x=>x.id===sg);
  // phone
  const pin=eo((t-seg('intro').s-.05)/.5), pout=eo((t-seg('end').s+.1)/.35);$('#phone').style.display=$('#chip').style.display=(pin>0&&pout<1&&(S||sg==='end'))?'':'none';
@@ -116,7 +122,11 @@ window.render=t=>{const d=bg(t);$('#dim').style.opacity=d;
  const ws=sg==='hello'?0:W('end',L('Ждём','BILLION'))-.2;const ak=wave?eo((t-ws)/.35):pt?Math.min(eo((t-id.s)/.3),sg==='year'?1:1-io((t-id.s-1.35)/.35)):0;
  const p={mo:T.mo[f]||0,mw:T.mw[f]??.7,blink:cl(bl),tilt:Math.sin(t*1.25)*2.1+Math.sin(t*2.9)*.8+(speak?Math.sin(t*4.7)*.6:0),bob:Math.sin(t*1.9)*3+(speak?(T.mo[f]||0)*-2:0),sway:Math.sin(t*1.25-.7),brow:cl((T.mo[f]||0)*.5+Math.sin(t*.9)*.3+(t-id.s<.6?.6:0),0,1),gx:S&&(t-id.s<1.5)?.75*eo((t-id.s)/.2):Math.sin(t*.55)*.18,gy:0,arm:wave?'wave':'point',ak,wave:Math.sin(t*9),smile:speak?.6:1};
  const G=$('#girl');
- if(WHO==='m'){const im=IM.model,z=mix(mix(3.15,2.12,a),3.05,b)/4*(1+.006*Math.sin(t*1.5)),wd=im.width*z,ht=im.height*z;
+ if(WHO==='v'){const bar=sg==='club'?W('club',L('бар','bar'))-.05:0;let q=t-id.s+.12;if(sg==='hello')q=t;if(sg==='club')q=t-bar;
+  const big=sg==='hello'||sg==='end'||sg==='club';const show=!(sg==='club'&&t<bar);let c=$('#lc');if(!c){G.innerHTML='<canvas id=lc width=1167 height=1500 style="display:block;width:100%;height:100%"></canvas>';c=$('#lc')}
+  G.style.display=show?'':'none';if(show){const A=ladyAt(sg,q),im=await ladyImg(A.f),x2=c.getContext('2d');x2.setTransform(1,0,0,1,0,0);x2.clearRect(0,0,1167,1500);if(A.flip){x2.translate(1167,0);x2.scale(-1,1)}x2.drawImage(im,0,0);
+   const H=big?(sg==='hello'?1520:sg==='end'?1250:1330):1130,wd=H*1167/1500,sl=sg==='intro'?(1-eo((t-id.s+.12)/.4))*-600:0;const cx=big?540:172;G.style.cssText=`left:${cx-wd/2+sl}px;top:${1922-H}px;width:${wd}px;height:${H}px`}}
+ else if(WHO==='m'){const im=IM.model,z=mix(mix(3.15,2.12,a),3.05,b)/4*(1+.006*Math.sin(t*1.5)),wd=im.width*z,ht=im.height*z;
   const off=eo((t-seg('club').s+.12)/.3)*(1-eo((t-seg('intro').s+.05)/.45));const cx=mix(mix(540,205,a),540,b)-off*760+(sg==='club'||S?-(1-eo((t-id.s+.12)/.3))*26:0),top=mix(mix(560,790,a),770,b)+Math.sin(t*1.5)*3;
   if(!G.firstChild){G.innerHTML='<img src="'+MSRC+'" style="display:block;width:100%;transform:scaleX(-1)">'}
   G.style.cssText=`left:${cx-wd*.49}px;top:${top}px;width:${wd}px;transform-origin:50% 60%;transform:rotate(${Math.sin(t*.8)*.55}deg)`}

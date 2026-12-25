@@ -8,6 +8,6 @@
 3. `render.js` / `rall.sh` — кадры, `fin.sh ru|uz` — музыка, звуки, -14 LUFS, mp4.
 
 Не в репозитории (он публичный): фото и видео клуба, фото ведущей
-(`web/model.png` делает `matte.py`), модели голосов
+(`web/lady/*.webp` делает `key.py` из ролика на зелёном фоне), модели голосов
 (github.com/k2-fsa/sherpa-onnx, `vits-piper-ru_RU-irina-medium`,
 `vits-piper-kk_KZ-issai-high`), шрифты Manrope и Unbounded.
