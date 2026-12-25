@@ -1,0 +1,1 @@
+for l in ru uz; do for k in 0 1 2 3; do node render.js $l $(python3 -c "print($k/4 if $k else 0)") $(python3 -c "print(($k+1)/4)") part_${l}_$k.mp4 > log_${l}_$k.txt 2>&1 & done; wait; done; echo ALLDONE

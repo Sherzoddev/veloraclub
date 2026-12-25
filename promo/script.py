@@ -1,0 +1,28 @@
+# token: "spoken|shown" or plain; "_" joins words inside one token
+S={"ru":[
+("hello","Привет! Это Бильйон|BILLION клуб в Ангрене."),
+("club","Три стола для русского бильярда, мягкие диваны, бар и большой экран."),
+("intro","А бронь, бонусы и даже видео ваших ударов живут в нашем Телеграм|Telegram- ботебэ|боте. Показываю всё по порядку."),
+("tables","Свободные столы. Сразу видно, где можно играть прямо сейчас, а где уже бронь."),
+("book","Забронировать. Выбираете стол, время, и он ваш. Это вип|VIP тариф: играете сколько хотите."),
+("bonus","Мои бонусы. С каждого чека возвращается от трёх|3 до десяти_процентов|10%"),
+("card","Мои данные. Здесь карта с кью_ар|QR кодом. Покажите её на кассе, и бонусы начислятся сами."),
+("rival","Не с кем играть? Найти соперника! Заявку увидят все игроки клуба."),
+("clip","А это моё любимое: мои удары. Выбираете стол и минуту, и бот присылает видео с камеры клуба."),
+("invite","Пригласите друга и получите десять_процентов|10% с его первого чека."),
+("year","И новинка: мой две_тысячи_двадцать_шестой|2026. Ваши часы за столом, любимый стол и звание года."),
+("end","Улица Маърифат|Маърифат, сто_двадцать_два|122. Открыты с одиннадцати|11 утра и до последнего гостя. Ждём вас в Бильйон|BILLION клубе!"),
+],"uz":[
+("hello","Salom! Bu Angrendagi Billion|BILLION klub."),
+("club","Rus bilyardi uchun uchta stol, yumshoq divanlar, bar va katta ekran."),
+("intro","Bron, bonuslar va hatto zarbalaringiz videosi Telegram botimizda. Hammasini birma-bir|birma-bir ko'rsataman."),
+("tables","Bo'sh joylar. Hozir qaysi stol bo'sh, qaysi biri band, darrov ko'rinadi."),
+("book","Band qilish. Stol va vaqtni tanlaysiz, stol sizniki. Bu vip|VIP tarif: xohlagancha o'ynaysiz."),
+("bonus","Bonuslarim. Har bir chekdan uch_foizdan|3%~dan o'n_foizgacha|10%~gacha bonus qaytadi."),
+("card","Ma'lumotlarim. Kartadagi kyu_ar|QR kodni kassada ko'rsating, bonus o'zi yoziladi."),
+("rival","Sherik yo'qmi? Raqib topish! So'rovingizni klubning barcha o'yinchilari ko'radi."),
+("clip","Eng zo'ri: mening zarbalarim. Stol va daqiqani tanlaysiz, bot klub kamerasidan video yuboradi."),
+("invite","Do'stingizni taklif qiling va birinchi chekidan o'n_foiz|10% oling."),
+("year","Yangilik: mening ikki_ming_yigirma_olti|2026. Stol ortidagi soatlaringiz, sevimli stolingiz va yil unvoni."),
+("end","Ma'rifat ko'chasi, bir_yuz_yigirma_ikki|122. Soat o'n_birdan|11~dan so'nggi mijozgacha. Billion|BILLION klubda kutamiz!"),
+]}
