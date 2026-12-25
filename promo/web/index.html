@@ -96,7 +96,7 @@ function ladyAt(sg,q){const c=PLAN[sg];let i=0,t=q;for(;i<c.length;i++){const d=
 window.render=async t=>{const d=bg(t);$('#dim').style.opacity=d;
  const id=T.segs.filter(s=>s.s-.12<=t).pop()||T.segs[0],sg=id.id,f=Math.round(t*30);const S=SC.find(x=>x.id===sg);
  // phone
- const pin=eo((t-seg('intro').s-.05)/.5), pout=eo((t-seg('end').s+.1)/.35);$('#phone').style.display=$('#chip').style.display=(pin>0&&pout<1&&(S||sg==='end'))?'':'none';
+ const pin=eo((t-seg('intro').s-.05)/.5), pout=eo((t-seg('end').s+.1)/.35);const pv=pin>0&&pout<1&&(S||sg==='end');$('#phone').style.visibility=$('#chip').style.visibility=pv?'visible':'hidden';
  $('#phone').style.transform=`translate(${(1-pin)*760+pout*760}px,${Math.sin(t*1.1)*4}px) rotate(${(1-pin)*9}deg)`;
  $('#sub').textContent=L('бот','bot');
  if(S&&last!==sg){last=sg;$('#chat').innerHTML=S.m.map((m,i)=>`<div class="m ${m.u?'u':''}" id=m${i}><div class=in><div class=b>${m.h}</div></div></div>`).join('');$('#chip').innerHTML=`<span>${S.chip}</span>`;S.hs=S.m.map((m,i)=>$('#m'+i).firstChild.offsetHeight)}
