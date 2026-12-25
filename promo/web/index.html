@@ -23,11 +23,11 @@
 #big{position:absolute;left:0;right:0;text-align:center;color:#fff}#dot{position:absolute;width:64px;height:64px;border-radius:50%;background:#0007;border:4px solid #fff;z-index:9}
 #yr{position:absolute;border-radius:30px;box-shadow:0 40px 100px #000c;overflow:hidden}
 .ln{display:flex;align-items:center;justify-content:center;gap:18px;background:#fffffff2;color:#0b2318;border-radius:26px;margin:0 auto 18px;width:820px;padding:21px 24px;font-size:43px;font-weight:800}
-</style><canvas id=bg width=1080 height=1920></canvas><div id=dim></div><div id=chip></div><div id=phone><div id=scr><div id=hd><i>B</i><div><b>Billion billiard</b><span id=sub></span></div></div><div id=chat></div></div></div><div id=yr></div><div id=big></div><div id=girl></div><div id=dot></div><div id=cap></div>
+#phone{z-index:3}#chip{z-index:4}#yr{z-index:5}#big{z-index:6}#cap{z-index:10}</style><canvas id=bg width=1080 height=1920></canvas><div id=dim></div><div id=chip></div><div id=phone><div id=scr><div id=hd><i>B</i><div><b>Billion billiard</b><span id=sub></span></div></div><div id=chat></div></div></div><div id=yr></div><div id=big></div><div id=girl></div><div id=dot></div><div id=cap></div>
 <script src="girl.js"></script><script>
 const $=s=>document.querySelector(s), cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)), eo=x=>1-Math.pow(1-cl(x),3), io=x=>{x=cl(x);return x*x*(3-2*x)}, mix=(a,b,k)=>a+(b-a)*k;
 const lang=new URLSearchParams(location.search).get('l')||'ru', ru=lang==='ru', L=(a,b)=>ru?a:b;
-const WHO=new URLSearchParams(location.search).get('who')||'v',MSRC='model.png';let T,ctx=$('#bg').getContext('2d'),IM={},SC=[],SFX=[],PH=[],yrSVG='';
+const WHO=new URLSearchParams(location.search).get('who')||'v',MSRC='model.png';let HEADS;let T,ctx=$('#bg').getContext('2d'),IM={},SC=[],SFX=[],PH=[],yrSVG='';
 const load=u=>new Promise(r=>{const i=new Image;i.onload=()=>i.decode().then(()=>r(i));i.src=u});
 const seg=id=>T.segs.find(s=>s.id===id);
 // time of the word starting with prefix inside a segment
@@ -113,7 +113,7 @@ window.render=async t=>{const d=bg(t);$('#dim').style.opacity=d;
  let big='';if(S&&S.conf&&t>S.conf&&t<S.conf+1.6){const q=t-S.conf;big='<svg style="position:absolute;left:0;top:0;z-index:8" width=1080 height=1920>'+Array.from({length:46},(_,i)=>{const a=i*2.399,v=420+(i*137%420),x=672+Math.cos(a)*v*q*.9,y=760+Math.sin(a)*v*q*.8-260*q+620*q*q;return`<rect x="${x}" y="${y}" width="16" height="10" fill="${['#FFD25E','#31b545','#fff','#E8B64E','#2f8fe8'][i%5]}" transform="rotate(${i*40+q*400} ${x} ${y})" opacity="${cl(2-q*1.35)}"/>`}).join('')+'</svg>'}
  if(sg==='hello'){const k=eo((t+.4)/.4);big+=`<div style="position:absolute;left:0;right:0;top:${256-(1-k)*30}px;opacity:${k};font:800 116px Unbounded;letter-spacing:4px;text-shadow:0 8px 30px #000b">BILLION<div style="font:800 37px Manrope;letter-spacing:5px;color:#FFD25E;margin-top:2px">${L('БИЛЬЯРДНЫЙ КЛУБ · АНГРЕН','BILYARD KLUBI · ANGREN')}</div></div>`}
  if(sg==='end'){const li=[[id.s,`📍 Ma'rifat ko'chasi 122, Angren`],[W('end',L('Открыты','Soat')),L('🕚 11:00 – до последнего гостя',"🕚 11:00 – so'nggi mijozgacha")],[W('end',L('Ждём',"BILLION")),'🤖 @billionbiliard_bot']];const k=eo((t-id.s)/.35);
-  big+=`<div style="position:absolute;left:0;right:0;top:250px"><div style="opacity:${k};font:800 92px Unbounded;letter-spacing:3px;text-shadow:0 8px 30px #000b;margin-bottom:22px">BILLION</div>${li.map(([a,x],i)=>{const q=eo((t-a)/.3);return`<div class=ln style="opacity:${q};transform:translateY(${(1-q)*30}px);${i===2?'background:#E8B64E':''}">${x}</div>`}).join('')}</div>`}
+  big+=`<div style="position:absolute;left:0;right:0;top:246px;opacity:${k};font:800 108px Unbounded;letter-spacing:4px;text-shadow:0 8px 30px #000b">BILLION</div><div style="position:absolute;left:0;right:0;top:978px">${li.map(([a,x],i)=>{const q=eo((t-a)/.3);return`<div class=ln style="opacity:${q};transform:translateY(${(1-q)*30}px);${i===2?'background:#E8B64E':''}">${x}</div>`}).join('')}</div>`}
  $('#big').innerHTML=big;
  // presenter
  const a=eo((t-seg('club').s+.1)/.4), b=eo((t-seg('end').s+.1)/.45);const w=mix(mix(980,690,a),900,b),x=mix(mix(50,-150,a),90,b),y=mix(mix(590,800,a),800,b);
@@ -125,7 +125,9 @@ window.render=async t=>{const d=bg(t);$('#dim').style.opacity=d;
  if(WHO==='v'){const bar=sg==='club'?W('club',L('бар','bar'))-.05:0;let q=t-id.s+.12;if(sg==='hello')q=t;if(sg==='club')q=t-bar;
   const big=sg==='hello'||sg==='end'||sg==='club';const show=!(sg==='club'&&t<bar);let c=$('#lc');if(!c){G.innerHTML='<canvas id=lc width=1167 height=1500 style="display:block;width:100%;height:100%"></canvas>';c=$('#lc')}
   G.style.display=show?'':'none';if(show){const A=ladyAt(sg,q),im=await ladyImg(A.f),x2=c.getContext('2d');x2.setTransform(1,0,0,1,0,0);x2.clearRect(0,0,1167,1500);if(A.flip){x2.translate(1167,0);x2.scale(-1,1)}x2.drawImage(im,0,0);
-   const H=big?(sg==='hello'?1520:sg==='end'?1250:1330):1130,wd=H*1167/1500,sl=sg==='intro'?(1-eo((t-id.s+.12)/.4))*-600:0;const cx=big?540:172;G.style.cssText=`left:${cx-wd/2+sl}px;top:${1922-H}px;width:${wd}px;height:${H}px`}}
+   const fi=cl(Math.round(A.f),0,538),hd=HEADS[fi],hx=A.flip?1-hd[1]:hd[1];
+   const [H,minY,X]=sg==='hello'?[1900,455,540]:sg==='club'?(t>W('club',L('большой','katta'))-.05?[1880,430,300]:[1880,330,540]):sg==='end'?[1760,430,540]:[1620,600,192];const wd=H*1167/1500,sl=sg==='intro'?(1-eo((t-id.s+.12)/.4))*-600:0;
+   const top=Math.max(1922-H,minY-hd[0]*H),lf=X-hx*wd*.9-.5*wd*.1+sl;G.style.cssText=`left:${lf}px;top:${top}px;width:${wd}px;height:${H}px;z-index:2`}}
  else if(WHO==='m'){const im=IM.model,z=mix(mix(3.15,2.12,a),3.05,b)/4*(1+.006*Math.sin(t*1.5)),wd=im.width*z,ht=im.height*z;
   const off=eo((t-seg('club').s+.12)/.3)*(1-eo((t-seg('intro').s+.05)/.45));const cx=mix(mix(540,205,a),540,b)-off*760+(sg==='club'||S?-(1-eo((t-id.s+.12)/.3))*26:0),top=mix(mix(560,790,a),770,b)+Math.sin(t*1.5)*3;
   if(!G.firstChild){G.innerHTML='<img src="'+MSRC+'" style="display:block;width:100%;transform:scaleX(-1)">'}
@@ -136,7 +138,7 @@ window.render=async t=>{const d=bg(t);$('#dim').style.opacity=d;
  $('#cap').innerHTML=vis?ph.map((q,n)=>`<span class="${t>=q.s-.04&&(n===ph.length-1||t<ph[n+1].s-.04)?'on':''}">${q.w.replace(/[.,:]$/,'')}</span>`).join(' '):'';
  let z=74;$('#cap').style.fontSize=z+'px';for(const e of $('#cap').children)while(e.offsetWidth>930&&z>44)$('#cap').style.fontSize=(z-=4)+'px';
 };
-window.ready=(async()=>{T=await(await fetch(`t_${lang}.json`)).json();await document.fonts.ready;await Promise.all(['500','700','800'].map(w=>document.fonts.load(w+' 30px Manrope','Привет Hello'))),await document.fonts.load('800 30px Unbounded','BILLION');
+window.ready=(async()=>{T=await(await fetch(`t_${lang}.json`)).json();HEADS=await(await fetch('heads.json')).json();await document.fonts.ready;await Promise.all(['500','700','800'].map(w=>document.fonts.load(w+' 30px Manrope','Привет Hello'))),await document.fonts.load('800 30px Unbounded','BILLION');
  for(const p of ['p8.jpg','p9.jpg','p10.jpg'])IM[p]=await load(p);await load('qr.svg');if(WHO==='m')IM.model=await load(MSRC);await load('year2026_billion.jpg');
  for(const [n,c] of [[1,194],[2,126],[3,148]])IM['v'+n]=await Promise.all(Array.from({length:c},(_,i)=>load(`v${n}/${String(i+1).padStart(3,'0')}.jpg`)));
  scenes();return{dur:T.dur,sfx:SFX}})();
